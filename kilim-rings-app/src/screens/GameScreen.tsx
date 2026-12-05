@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../AppContext';
@@ -58,6 +58,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
   const [hintRing, setHintRing] = useState(-1);
   const [win, setWin] = useState<null | { stars: number }>(null);
   const [boardSize, setBoardSize] = useState(0);
+  const [zoom, setZoom] = useState(false);
+  const { width: winW } = useWindowDimensions();
   const [toastMsg, setToastMsg] = useState('');
   const toastOp = useRef(new Animated.Value(0)).current;
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -181,14 +183,20 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
           <Text style={styles.gTitle} testID="g-title">{t('level')} {L.idx + 1} / {LEVEL_COUNT}</Text>
           <Text style={styles.gSub}>{t('pano')} {L.pano + 1} · {PANOS[L.pano].name}</Text>
         </View>
-        <View style={{ alignItems: 'center', gap: 2 }}>
-          <Svg width={56} height={56} viewBox="-200 -200 400 400">
+        <Pressable
+          testID="target-thumb"
+          accessibilityRole="button"
+          accessibilityLabel={t('targetZoom')}
+          onPress={() => setZoom(true)}
+          style={{ alignItems: 'center', gap: 2 }}
+        >
+          <Svg width={72} height={72} viewBox="-200 -200 400 400">
             {L.seqs.map((s, i) => (
-              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} />
+              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big={opt.contrast} />
             ))}
           </Svg>
-          <Text style={styles.targetLbl}>{t('target')}</Text>
-        </View>
+          <Text style={styles.targetLbl}>{t('target')} 🔍</Text>
+        </Pressable>
       </View>
 
       <View
@@ -230,6 +238,18 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         <Text style={{ color: C.ink, fontSize: 14, textAlign: 'center' }}>{toastMsg}</Text>
       </Animated.View>
 
+      {zoom && (
+        <Pressable testID="target-zoom" style={styles.zoom} onPress={() => setZoom(false)} accessibilityLabel={t('close')}>
+          <Text style={styles.zoomTitle}>{t('target')}</Text>
+          <Svg width={Math.min(winW - 32, 420)} height={Math.min(winW - 32, 420)} viewBox="-200 -200 400 400">
+            {L.seqs.map((s, i) => (
+              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big />
+            ))}
+          </Svg>
+          <Text style={{ color: C.muted }}>{t('tapToClose')}</Text>
+        </Pressable>
+      )}
+
       {win && (
         <View style={[styles.win, { paddingBottom: insets.bottom + 16 }]} testID="win">
           <View style={styles.winCard}>
@@ -265,6 +285,8 @@ const styles = StyleSheet.create({
   status: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6, paddingTop: 6, paddingBottom: 10 },
   statusTxt: { color: C.muted, fontSize: 14 },
   toast: { position: 'absolute', left: 16, right: 16, backgroundColor: 'rgba(0,0,0,0.55)', padding: 10, borderRadius: 12 },
+  zoom: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(21,15,38,0.94)', alignItems: 'center', justifyContent: 'center', gap: 16 },
+  zoomTitle: { color: C.ink, fontFamily: SERIF, fontSize: 24, fontWeight: '700' },
   win: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(21,15,38,0.8)', justifyContent: 'flex-end', paddingHorizontal: 16 },
   winCard: { backgroundColor: C.card, borderWidth: 2, borderColor: C.gold, borderRadius: 24, padding: 16, paddingTop: 20, gap: 12 },
   winTitle: { color: C.ink, fontFamily: SERIF, fontSize: 24, fontWeight: '700', textAlign: 'center' },

@@ -17,6 +17,8 @@ export interface Pano {
   /** rings per bridge group (2 = pair, 3 = triple, 4 = quad) */
   grp: number;
   locks: number;
+  /** bridge groups share rings (a-b, b-c ...), so one drag can disturb rings that were already fixed */
+  chain?: boolean;
   pal: string[];
 }
 
@@ -56,28 +58,28 @@ export const PANOS: Pano[] = [
   { name: 'Denizli', chapter: 0, style: 'kilim', grp: 2, rings: 4, n: 12, colors: 5, links: 0, locks: 0, pal: ['#c0392b', '#f1c40f', '#16817a', '#f4e8cd', '#6c3f8f', '#e67e22'] },
   { name: 'Sivas', chapter: 0, style: 'kilim', grp: 2, rings: 4, n: 12, colors: 5, links: 0, locks: 1, pal: ['#a8322d', '#e9b949', '#2c6e8f', '#f1e6cc', '#58478f', '#d9763a'] },
   { name: 'Kayseri', chapter: 0, style: 'kilim', grp: 2, rings: 4, n: 12, colors: 5, links: 1, locks: 1, pal: ['#b5472f', '#eab64f', '#34857a', '#f5ebd2', '#7a4a8a', '#dd7b3c'] },
-  { name: 'Muğla', chapter: 0, style: 'kilim', grp: 2, rings: 4, n: 12, colors: 5, links: 1, locks: 0, pal: ['#9d3a4e', '#efc364', '#287c8a', '#f4e9d1', '#4f5aa0', '#d8703f'] },
+  { name: 'Muğla', chapter: 0, style: 'kilim', grp: 2, rings: 4, n: 12, colors: 5, links: 2, locks: 0, chain: true, pal: ['#9d3a4e', '#efc364', '#287c8a', '#f4e9d1', '#4f5aa0', '#d8703f'] },
   { name: 'Bergama', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 0, locks: 0, pal: ['#c4412c', '#f0b848', '#2e8a70', '#f2e5c6', '#6b4496', '#e27d3d'] },
-  { name: 'Antep', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 1, locks: 0, pal: ['#b23a35', '#ecbc55', '#2a7a86', '#f6ecd3', '#5d4a9b', '#d9733b'] },
-  { name: 'Niğde', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 1, locks: 1, pal: ['#a0352f', '#e8b552', '#31826f', '#f3e7cb', '#704c92', '#dd783d'] },
-  { name: 'Erzurum', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 2, locks: 0, pal: ['#bb4630', '#f2bd4c', '#2d8d85', '#f4e8ce', '#7e4d9d', '#e07e40'] },
+  { name: 'Antep', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 2, locks: 0, chain: true, pal: ['#b23a35', '#ecbc55', '#2a7a86', '#f6ecd3', '#5d4a9b', '#d9733b'] },
+  { name: 'Niğde', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 2, locks: 1, chain: true, pal: ['#a0352f', '#e8b552', '#31826f', '#f3e7cb', '#704c92', '#dd783d'] },
+  { name: 'Erzurum', chapter: 0, style: 'kilim', grp: 2, rings: 5, n: 12, colors: 5, links: 3, locks: 0, chain: true, pal: ['#bb4630', '#f2bd4c', '#2d8d85', '#f4e8ce', '#7e4d9d', '#e07e40'] },
   // Chapters 2-4 use 5-6 rings (6 rings need n = 8 to keep the state space small).
   // A bridge group couples rings, so independent knobs (= par) drop; difficulty comes from the coupling instead.
   // ---- chapter 2: Cini (triple bridges), two-tone tiles with one or two accents
-  { name: 'İznik', chapter: 1, style: 'cini', grp: 3, rings: 5, n: 8, colors: 4, links: 1, locks: 0, pal: CINI },
-  { name: 'Kütahya', chapter: 1, style: 'cini', grp: 3, rings: 6, n: 8, colors: 5, links: 1, locks: 0, pal: CINI },
-  { name: 'Bursa', chapter: 1, style: 'cini', grp: 3, rings: 6, n: 8, colors: 5, links: 1, locks: 1, pal: CINI },
-  { name: 'Edirne', chapter: 1, style: 'cini', grp: 3, rings: 6, n: 8, colors: 6, links: 1, locks: 0, pal: CINI },
+  { name: 'İznik', chapter: 1, style: 'cini', grp: 2, rings: 5, n: 8, colors: 4, links: 3, locks: 0, chain: true, pal: CINI },
+  { name: 'Kütahya', chapter: 1, style: 'cini', grp: 2, rings: 6, n: 8, colors: 5, links: 3, locks: 0, chain: true, pal: CINI },
+  { name: 'Bursa', chapter: 1, style: 'cini', grp: 2, rings: 6, n: 8, colors: 5, links: 3, locks: 1, chain: true, pal: CINI },
+  { name: 'Edirne', chapter: 1, style: 'cini', grp: 2, rings: 6, n: 8, colors: 6, links: 4, locks: 0, chain: true, pal: CINI },
   // ---- chapter 3: Ebru (triple, then quad bridges), colour ramps
-  { name: 'Manisa', chapter: 2, style: 'ramp', grp: 3, rings: 6, n: 8, colors: 5, links: 1, locks: 0, pal: EBRU },
-  { name: 'Aydın', chapter: 2, style: 'ramp', grp: 3, rings: 6, n: 8, colors: 6, links: 1, locks: 1, pal: EBRU },
-  { name: 'Uşak', chapter: 2, style: 'ramp', grp: 4, rings: 6, n: 8, colors: 5, links: 1, locks: 0, pal: EBRU },
-  { name: 'Sinop', chapter: 2, style: 'ramp', grp: 4, rings: 6, n: 8, colors: 6, links: 1, locks: 0, pal: EBRU },
+  { name: 'Manisa', chapter: 2, style: 'ramp', grp: 2, rings: 6, n: 8, colors: 5, links: 3, locks: 0, chain: true, pal: EBRU },
+  { name: 'Aydın', chapter: 2, style: 'ramp', grp: 2, rings: 6, n: 8, colors: 6, links: 4, locks: 1, chain: true, pal: EBRU },
+  { name: 'Uşak', chapter: 2, style: 'ramp', grp: 2, rings: 6, n: 8, colors: 5, links: 4, locks: 0, chain: true, pal: EBRU },
+  { name: 'Sinop', chapter: 2, style: 'ramp', grp: 2, rings: 6, n: 8, colors: 6, links: 5, locks: 0, chain: true, pal: EBRU },
   // ---- chapter 4: Mozaik, irregular patterns with locks and big bridge groups
-  { name: 'Muş', chapter: 3, style: 'mosaic', grp: 3, rings: 6, n: 8, colors: 5, links: 1, locks: 0, pal: MOZAIK },
-  { name: 'Bitlis', chapter: 3, style: 'mosaic', grp: 3, rings: 6, n: 8, colors: 5, links: 1, locks: 1, pal: MOZAIK },
-  { name: 'Hakkari', chapter: 3, style: 'mosaic', grp: 4, rings: 6, n: 8, colors: 6, links: 1, locks: 0, pal: MOZAIK },
-  { name: 'Ağrı', chapter: 3, style: 'mosaic', grp: 3, rings: 6, n: 8, colors: 6, links: 1, locks: 1, pal: MOZAIK },
+  { name: 'Muş', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 5, links: 4, locks: 0, chain: true, pal: MOZAIK },
+  { name: 'Bitlis', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 5, links: 4, locks: 1, chain: true, pal: MOZAIK },
+  { name: 'Hakkari', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 6, links: 5, locks: 0, chain: true, pal: MOZAIK },
+  { name: 'Ağrı', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 6, links: 4, locks: 1, chain: true, pal: MOZAIK },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -302,7 +304,25 @@ export function buildLevel(idx: number): Level {
   }
   const free: number[] = [];
   for (let i = 0; i < k; i++) if (!locked[i]) free.push(i);
-  if (adv && P.links && free.length >= P.grp) {
+  if (adv && P.links && P.chain && free.length >= 1 + P.links * (P.grp - 1)) {
+    // chained groups: every new group re-uses exactly one ring of the previous ones
+    const used: number[] = [];
+    for (let q = 0; q < P.links; q++) {
+      let cand = free.filter((i) => !used.includes(i));
+      const members: number[] = [];
+      if (q > 0) members.push(used[Math.floor(rng() * used.length)]);
+      while (members.length < P.grp) {
+        const pick = cand[Math.floor(rng() * cand.length)];
+        members.push(pick);
+        cand = cand.filter((i) => i !== pick);
+      }
+      members.forEach((i) => !used.includes(i) && used.push(i));
+      const g: Group = [[members[0], 1]];
+      for (let m = 1; m < members.length; m++) g.push([members[m], rng() < 0.5 ? -1 : 1]);
+      groups.push(g);
+    }
+    tips.push('t_chain');
+  } else if (adv && P.links && free.length >= P.grp) {
     const used = new Set<number>();
     for (let q = 0; q < P.links; q++) {
       let cand = free.filter((i) => !used.has(i));
@@ -328,12 +348,16 @@ export function buildLevel(idx: number): Level {
   const dof = free.length - groups.reduce((acc, g) => acc + g.length - 1, 0);
   // chapter 1 keeps the original formula (identical to the PWA); later chapters scale with ring count and group size
   // so that coupling rings together never makes a level easier than the plain levels before it
-  const tp = P.chapter === 0
-    ? Math.max(2, Math.min(9, dof + Math.floor(inP / 2)))
-    : Math.max(3, Math.min(9, k - 1 + (P.grp - 2) + Math.floor(inP / 2)));
+  // chained levels: moves are commutative, so par can never exceed the ring count; ask for 2 below it
+  // on the first chained level of a panel and the full ring count on the last one
+  const tp = adv && groups.length && P.chain
+    ? Math.max(3, Math.min(k, k - 2 + (inP - 2)))
+    : P.chapter === 0
+      ? Math.max(2, Math.min(9, dof + Math.floor(inP / 2)))
+      : Math.max(3, Math.min(9, k - 1 + (P.grp - 2) + Math.floor(inP / 2)));
   let best: number[] | null = null;
   let bestD = 99;
-  const big = groups.some((g) => g.length >= 3);
+  const big = P.chain || groups.some((g) => g.length >= 3);
   for (let s = 0; s < 800; s++) {
     const offs = new Array<number>(k).fill(0);
     if (!big) {
@@ -388,7 +412,7 @@ export function hintFor(L: Level, offs: number[]): Hint | null {
   return best;
 }
 
-/** 3 stars if at or under par, 2 within two extra moves, otherwise 1. */
+/** 3 stars if at or under par, 2 within one extra move, otherwise 1. */
 export function starsFor(moves: number, par: number): 1 | 2 | 3 {
-  return moves <= par ? 3 : moves <= par + 2 ? 2 : 1;
+  return moves <= par ? 3 : moves <= par + 1 ? 2 : 1;
 }
