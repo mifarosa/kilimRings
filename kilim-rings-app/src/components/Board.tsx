@@ -124,11 +124,13 @@ export function Board({ level: L, size, big, offs, assist, hintRing, celebrate, 
             c.onLockedTap();
             return false;
           }
-          const me = c.L.groups.flatMap((g) => g).find(([ring]) => ring === i);
-          const grp = c.L.groups.find((g) => g.some(([ring]) => ring === i));
-          const partners = grp && me
-            ? grp.filter(([j]) => j !== i).map(([j, sj]) => ({ j, r: sj * me[1], base: rotNum.current[j] }))
-            : [];
+          // a ring can sit in several (chained) bridge groups: every partner follows the drag
+          const partners: { j: number; r: number; base: number }[] = [];
+          for (const g of c.L.groups) {
+            const me = g.find(([ring]) => ring === i);
+            if (!me) continue;
+            for (const [j, sj] of g) if (j !== i) partners.push({ j, r: sj * me[1], base: rotNum.current[j] });
+          }
           drag.current = {
             ring: i,
             last: (Math.atan2(p.y, p.x) * 180) / Math.PI,

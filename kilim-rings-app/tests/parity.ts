@@ -13,7 +13,8 @@ vm.runInContext(code, ctx);
 
 let pars: number[] = [];
 const t0 = Date.now();
-const PWA_LEVELS = 60; // the PWA shipped the first 12 panels; the app extends them
+// Panels 0-6 are untouched PWA levels; later panels use chained bridges (harder), so they only need to be solvable.
+const PWA_LEVELS = 35;
 for (let i = 0; i < LEVEL_COUNT; i++) {
   const a = buildLevel(i);
   const b = i < PWA_LEVELS ? ctx.buildLevel(i) : null;
@@ -44,7 +45,7 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
   pars.push(a.par);
 }
 assert.equal(starsFor(3, 3), 3);
-assert.equal(starsFor(5, 3), 2);
-assert.equal(starsFor(6, 3), 1);
+assert.equal(starsFor(4, 3), 2);
+assert.equal(starsFor(5, 3), 1);
 console.log(`OK: ${LEVEL_COUNT} levels (first ${PWA_LEVELS} identical to PWA), all solved by hints in par moves (${Date.now() - t0} ms)`);
 console.log('pars:', pars.join(' '));

@@ -12,7 +12,7 @@ export interface SaveData {
 export const defaultSave = (): SaveData => ({
   unlocked: 0,
   stars: {},
-  opt: { sound: true, haptic: true, assist: true, contrast: false, lang: null },
+  opt: { sound: true, haptic: true, assist: false, contrast: false, lang: null },
 });
 
 export async function loadSave(): Promise<SaveData> {
