@@ -26,7 +26,7 @@
     "plugins": [
       "expo-localization"
     ],
-    "owner": "mifarosa",
+    "owner": "mifarosacom",
     "extra": {
       "eas": {
         "projectId": "4031b70b-595d-4f91-9bae-288e9d34b935"
