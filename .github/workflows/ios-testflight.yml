@@ -34,6 +34,22 @@ jobs:
       - run: npm test
       - run: npm run typecheck
 
+      # Prints why EXPO_TOKEN is rejected (the action below hides eas' real error).
+      # Never prints the token itself.
+      - name: Check EXPO_TOKEN
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN is empty: the repository secret is missing, misnamed, or set as an environment/variable instead of a repository secret."
+            exit 1
+          fi
+          echo "EXPO_TOKEN length: ${#EXPO_TOKEN}"
+          case "$EXPO_TOKEN" in
+            *[[:space:]]*|*\"*|*\'*) echo "::error::EXPO_TOKEN contains whitespace or quotes. Re-create the secret with only the token text."; exit 1;;
+          esac
+          npx --yes eas-cli@latest whoami || { echo "::error::eas whoami rejected the token. Create a new token at expo.dev (Account settings > Access tokens) and update the secret."; exit 1; }
+
       - uses: expo/expo-github-action@v8
         with:
           eas-version: latest
