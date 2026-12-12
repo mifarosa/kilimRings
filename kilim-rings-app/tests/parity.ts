@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
-import { buildLevel, hintFor, applyMove, isSolved, LEVEL_COUNT, PER_PANO, starsFor } from '../src/engine/levels';
+import { buildLevel, hintFor, hintRule, applyMove, isSolved, LEVEL_COUNT, PER_PANO, ruleMove, startMask, starsFor } from '../src/engine/levels';
 
 const src = fs.readFileSync(process.argv[2], 'utf8').split('\n');
 // lines 54..199 of the PWA hold the pure logic (rng, panels, generation, solver, hints)
@@ -32,17 +32,35 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
   assert.ok(a.par >= 1 && a.par < 255, `par range L${i}`);
   // follow hints to the end: must solve in exactly `par` moves
   let offs = a.start.slice();
+  let mask = startMask(a, offs);
   let moves = 0;
   while (!isSolved(a, offs)) {
-    const h = hintFor(a, offs);
+    const h = a.rule ? hintRule(a, offs, mask) : hintFor(a, offs);
     assert.ok(h, `hint L${i}`);
-    offs = applyMove(a, offs, h!.ring, h!.steps);
+    if (a.rule) {
+      const r = ruleMove(a, offs, mask, h!.ring, ((h!.steps % a.n) + a.n) % a.n);
+      assert.ok(r, `rule move legal L${i}`);
+      offs = r!.offs;
+      mask = r!.mask;
+    } else {
+      offs = applyMove(a, offs, h!.ring, h!.steps);
+    }
     moves++;
     assert.ok(moves <= 40, `loop L${i}`);
   }
   assert.ok(a.par >= 1 && a.par <= 12, `par sane L${i}: ${a.par}`);
   assert.equal(moves, a.par, `hint path = par L${i}`);
   pars.push(a.par);
+}
+// rule semantics
+{
+  const L = buildLevel(120); // once
+  const first = L.start.findIndex((_, r) => r >= 0);
+  const m1 = ruleMove(L, L.start, 0, first, 1);
+  assert.ok(m1, 'once: first turn allowed');
+  assert.equal(ruleMove(L, m1!.offs, m1!.mask, first, 2), null, 'once: second turn of the same ring refused');
+  const K = buildLevel(127); // lockon with bridges
+  assert.equal(startMask(K, K.start), 0, 'lockon: nothing starts locked');
 }
 assert.equal(starsFor(3, 3), 3);
 assert.equal(starsFor(4, 3), 2);

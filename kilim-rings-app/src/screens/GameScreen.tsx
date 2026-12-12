@@ -7,14 +7,16 @@ import { Board, type BoardHandle } from '../components/Board';
 import { RingPaths } from '../components/RingPaths';
 import { Btn, IconBtn } from '../components/ui';
 import { ringRadii } from '../engine/geometry';
-import { applyMove, buildLevel, hintFor, isSolved, LEVEL_COUNT, PANOS, starsFor, type Level } from '../engine/levels';
+import { applyMove, buildLevel, hintFor, hintRule, isSolved, LEVEL_COUNT, PANOS, ringStates, ruleMove, solveRule, starsFor, startMask, type Level } from '../engine/levels';
 import { haptic, playSfx } from '../feedback';
 import { C, SERIF } from '../theme';
 
 interface Game {
   offs: number[];
   moves: number;
-  undo: { offs: number[]; moves: number }[];
+  /** rule state (once: turned rings, lockon: settled rings) */
+  mask: number;
+  undo: { offs: number[]; moves: number; mask: number }[];
   done: boolean;
   busy: boolean;
 }
@@ -49,10 +51,12 @@ type PlayProps = {
 };
 
 function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProps) {
-  const g = useRef<Game>({ offs: L.start.slice(), moves: 0, undo: [], done: false, busy: false });
+  const g = useRef<Game>({ offs: L.start.slice(), moves: 0, mask: startMask(L, L.start), undo: [], done: false, busy: false });
   const handle = useRef<BoardHandle | null>(null);
   const [offs, setOffs] = useState(L.start.slice());
   const [moves, setMoves] = useState(0);
+  const [mask, setMask] = useState(startMask(L, L.start));
+  const [stuck, setStuck] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [done, setDone] = useState(false);
   const [hintRing, setHintRing] = useState(-1);
@@ -85,6 +89,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
   const sync = () => {
     setOffs(g.current.offs.slice());
     setMoves(g.current.moves);
+    setMask(g.current.mask);
     setCanUndo(g.current.undo.length > 0);
   };
 
@@ -99,7 +104,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     update((s) => ({
       ...s,
       stars: { ...s.stars, [L.idx]: Math.max(s.stars[L.idx] || 0, st) },
-      unlocked: Math.max(s.unlocked, Math.min(LEVEL_COUNT - 1, L.idx + 1)),
+      // prototype panels never move the story progress
+      unlocked: PANOS[L.pano].proto ? s.unlocked : Math.max(s.unlocked, Math.min(LEVEL_COUNT - 1, L.idx + 1)),
     }));
     clearTimeout(winTimer.current);
     winTimer.current = setTimeout(() => setWin({ stars: st }), 700);
@@ -107,8 +113,44 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const onMove = (ring: number, steps: number) => {
     const G = g.current;
+    if (L.rule) {
+      const d = ((steps % L.n) + L.n) % L.n;
+      if (d === 0) {
+        sync();
+        return;
+      }
+      const r = ruleMove(L, G.offs, G.mask, ring, d);
+      if (!r) {
+        // the rule forbids this drag: put the rings back
+        G.busy = true;
+        playSfx('bad', opt.sound);
+        haptic.warn(opt.haptic);
+        toast(t('locked'), 1400);
+        sync();
+        handle.current?.animateTo(G.offs, () => (G.busy = false));
+        return;
+      }
+      G.undo.push({ offs: G.offs.slice(), moves: G.moves, mask: G.mask });
+      G.offs = r.offs;
+      G.mask = r.mask;
+      G.moves++;
+      handle.current?.snapTo(G.offs);
+      playSfx('snap', opt.sound);
+      haptic.snap(opt.haptic);
+      sync();
+      if (!isSolved(L, G.offs)) {
+        const dead = solveRule(L, G.offs, G.mask) === null;
+        setStuck(dead);
+        if (dead) {
+          playSfx('bad', opt.sound);
+          toast(t('stuck'), 4000);
+        }
+      }
+      checkWin();
+      return;
+    }
     if (steps !== 0) {
-      G.undo.push({ offs: G.offs.slice(), moves: G.moves });
+      G.undo.push({ offs: G.offs.slice(), moves: G.moves, mask: G.mask });
       G.offs = applyMove(L, G.offs, ring, steps);
       G.moves++;
       handle.current?.snapTo(G.offs);
@@ -123,10 +165,12 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     playSfx('tick', opt.sound);
     haptic.tick(opt.haptic);
   };
-  const onLockedTap = () => {
+  const dyn = ringStates(L, mask);
+  const onLockedTap = (ring: number) => {
     playSfx('bad', opt.sound);
     haptic.warn(opt.haptic);
-    toast(t('locked'), 1400);
+    const st = dyn[ring];
+    toast(st === 'used' ? t('usedRing') : st === 'pinned' ? t('pinnedRing') : t('locked'), 1600);
   };
 
   const run = (fn: () => void) => {
@@ -137,8 +181,11 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const doHint = () =>
     run(() => {
-      const h = hintFor(L, g.current.offs);
-      if (!h) return;
+      const h = L.rule ? hintRule(L, g.current.offs, g.current.mask) : hintFor(L, g.current.offs);
+      if (!h) {
+        if (L.rule) toast(t('stuck'), 3000);
+        return;
+      }
       setHintRing(h.ring);
       const names = S.ringNames;
       const nm = h.ring === L.k - 1 ? names[4] : names[h.ring];
@@ -153,6 +200,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       setHintRing(-1);
       G.offs = u.offs.slice();
       G.moves = u.moves;
+      G.mask = u.mask;
+      setStuck(false);
       G.busy = true;
       sync();
       handle.current?.animateTo(G.offs, () => (G.busy = false));
@@ -168,7 +217,9 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     setDone(false);
     G.offs = L.start.slice();
     G.moves = 0;
+    G.mask = startMask(L, L.start);
     G.undo = [];
+    setStuck(false);
     G.busy = true;
     sync();
     handle.current?.animateTo(G.offs, () => (G.busy = false));
@@ -182,6 +233,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.gTitle} testID="g-title">{t('level')} {L.idx + 1} / {LEVEL_COUNT}</Text>
           <Text style={styles.gSub}>{t('pano')} {L.pano + 1} · {PANOS[L.pano].name}</Text>
+          {L.rule && <Text style={styles.gRule} testID="g-rule">{t('rule')}: {t(L.rule === 'once' ? 'r_once' : 'r_lockon')}</Text>}
         </View>
         <Pressable
           testID="target-thumb"
@@ -192,7 +244,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         >
           <Svg width={72} height={72} viewBox="-200 -200 400 400">
             {L.seqs.map((s, i) => (
-              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big={opt.contrast} />
+              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big={opt.contrast} skin={L.skin} />
             ))}
           </Svg>
           <Text style={styles.targetLbl}>{t('target')} 🔍</Text>
@@ -210,6 +262,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
             big={opt.contrast}
             offs={offs}
             assist={opt.assist}
+            dyn={L.rule ? dyn : undefined}
             hintRing={hintRing}
             celebrate={done}
             disabled={done}
@@ -226,8 +279,12 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
       <View style={styles.status}>
         <Text style={styles.statusTxt} testID="moves">{t('moves')}: {moves}</Text>
+        {L.rule === 'once' && (
+          <Text style={styles.statusTxt} testID="rights">{t('rights')}: {dyn.filter((d) => d === 'free').length}</Text>
+        )}
         <Text style={styles.statusTxt}>{t('par')}: {L.par}</Text>
       </View>
+      {stuck && <Text style={styles.stuck} testID="stuck">{t('stuck')}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Btn testID="btn-undo" label={`↶ ${t('undo')}`} onPress={doUndo} disabled={!canUndo} />
         <Btn testID="btn-hint" label={`💡 ${t('hint')}`} onPress={doHint} kind="accent" />
@@ -243,7 +300,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
           <Text style={styles.zoomTitle}>{t('target')}</Text>
           <Svg width={Math.min(winW - 32, 420)} height={Math.min(winW - 32, 420)} viewBox="-200 -200 400 400">
             {L.seqs.map((s, i) => (
-              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big />
+              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big skin={L.skin} />
             ))}
           </Svg>
           <Text style={{ color: C.muted }}>{t('tapToClose')}</Text>
@@ -280,6 +337,8 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56 },
   gTitle: { color: C.ink, fontWeight: '800', fontSize: 18 },
   gSub: { color: C.muted, fontSize: 13 },
+  gRule: { color: C.gold, fontSize: 13, fontWeight: '700' },
+  stuck: { color: '#ff9d8f', textAlign: 'center', fontWeight: '700', paddingBottom: 8 },
   targetLbl: { fontSize: 10, color: C.muted, textTransform: 'uppercase', letterSpacing: 1 },
   boardWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 0 },
   status: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6, paddingTop: 6, paddingBottom: 10 },
