@@ -4,6 +4,10 @@
  */
 
 export type Style = 'kilim' | 'cini' | 'ramp' | 'mosaic';
+/** Extra rule of a panel: 'once' = each ring may be turned one time; 'lockon' = a ring that settles locks. */
+export type Rule = 'once' | 'lockon';
+/** How the wedges are drawn (default: colour + motif). */
+export type Skin = 'zebra' | 'dots';
 
 export interface Pano {
   name: string;
@@ -19,6 +23,10 @@ export interface Pano {
   locks: number;
   /** bridge groups share rings (a-b, b-c ...), so one drag can disturb rings that were already fixed */
   chain?: boolean;
+  rule?: Rule;
+  skin?: Skin;
+  /** prototype panel: always open, does not move the story progress */
+  proto?: boolean;
   pal: string[];
 }
 
@@ -40,6 +48,8 @@ export interface Level {
   start: number[];
   par: number;
   dist: Uint8Array;
+  rule?: Rule;
+  skin?: Skin;
 }
 
 export const PER_PANO = 5;
@@ -48,7 +58,7 @@ const CINI = ['#1f4e9c', '#f4f1e6', '#27a3b8', '#c8452d', '#e8b04a', '#2b6f4e'];
 const EBRU = ['#2a3a8f', '#59b3c9', '#f2d16b', '#e0793b', '#a8325a', '#4c9a6a'];
 const MOZAIK = ['#b3382c', '#f0c14b', '#2f7f86', '#efe4c8', '#6b3f8c', '#3f7d4e'];
 
-export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik'];
+export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye'];
 
 export const PANOS: Pano[] = [
   { name: 'Konya', chapter: 0, style: 'kilim', grp: 2, rings: 2, n: 8, colors: 4, links: 0, locks: 0, pal: ['#b8322a', '#e8b04a', '#1f6f78', '#f1e4c3', '#5b3a8a', '#d9702f'] },
@@ -80,6 +90,9 @@ export const PANOS: Pano[] = [
   { name: 'Bitlis', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 5, links: 4, locks: 1, chain: true, pal: MOZAIK },
   { name: 'Hakkari', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 6, links: 5, locks: 0, chain: true, pal: MOZAIK },
   { name: 'Ağrı', chapter: 3, style: 'mosaic', grp: 2, rings: 6, n: 8, colors: 6, links: 4, locks: 1, chain: true, pal: MOZAIK },
+  // ---- chapter 5: Atelier (prototype). New rules and looks; small boards because the solver tracks the rule state too.
+  { name: 'Zebra', chapter: 4, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, rule: 'once', skin: 'zebra', proto: true, pal: ['#6b1f3a', '#2a3a8f', '#8f4a1d', '#1f6f78', '#3f7d4e', '#5b3a8a'] },
+  { name: 'Benek', chapter: 4, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, rule: 'lockon', skin: 'dots', proto: true, pal: ['#c8452d', '#e8b04a', '#2f7f86', '#6b3f8c', '#3f7d4e', '#d9702f'] },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -344,6 +357,42 @@ export function buildLevel(idx: number): Level {
   if (idx === 0) tips.splice(0, tips.length, 't_drag');
 
   const dist = solveSpace({ k, n, sym, locked, groups });
+
+  if (P.rule) {
+    // rule panels: the start is picked by a search that knows the rule (a plain distance would be wrong)
+    const RL: RuleLevel = { k, n, sym, groups, rule: P.rule };
+    if (inP === 0) tips.splice(0, tips.length, P.rule === 'once' ? 't_once' : 't_lockon');
+    const tpR = P.rule === 'once' ? [2, 3, 3, 4, 4][inP] : [2, 3, 3, 4, 5][inP];
+    let bestR: number[] | null = null;
+    let bestLen = 0;
+    let bestScore = 1e9;
+    for (let s = 0; s < 150; s++) {
+      const offs = new Array<number>(k).fill(0);
+      for (let i = 0; i < k; i++) offs[i] = Math.floor(rng() * n);
+      if (isSolved(RL, offs)) continue;
+      const m0 = startMask(RL, offs);
+      if (P.rule === 'lockon' && m0) continue; // nothing may start locked
+      const path = solveRule(RL, offs, m0);
+      if (!path || !path.length) continue;
+      // prefer starts where the rule really costs extra moves compared to free play
+      const plain = dist[encode(RL, offs)];
+      const score = Math.abs(path.length - tpR) * 2 + (plain !== 255 && path.length > plain ? 0 : 1);
+      if (score < bestScore) {
+        bestScore = score;
+        bestR = offs;
+        bestLen = path.length;
+        if (score === 0) break;
+      }
+    }
+    if (!bestR) {
+      // never expected; keeps the level playable: one ring turned away from solved
+      bestR = sym.map((q) => q[0]);
+      bestR[free[0]] = (bestR[free[0]] + 1) % n;
+      const path = solveRule(RL, bestR, startMask(RL, bestR));
+      bestLen = path ? path.length : 1;
+    }
+    return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: bestR, par: bestLen, dist, rule: P.rule, skin: P.skin };
+  }
   // independent rotations left after bridge groups couple rings together
   const dof = free.length - groups.reduce((acc, g) => acc + g.length - 1, 0);
   // chapter 1 keeps the original formula (identical to the PWA); later chapters scale with ring count and group size
@@ -387,7 +436,7 @@ export function buildLevel(idx: number): Level {
     best[free[0]] = 1;
   }
   const par = dist[encode({ k, n }, best)];
-  return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: best, par, dist };
+  return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: best, par, dist, skin: P.skin };
 }
 
 export interface Hint {
@@ -415,4 +464,101 @@ export function hintFor(L: Level, offs: number[]): Hint | null {
 /** 3 stars if at or under par, 2 within one extra move, otherwise 1. */
 export function starsFor(moves: number, par: number): 1 | 2 | 3 {
   return moves <= par ? 3 : moves <= par + 1 ? 2 : 1;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Rules (prototype). The state of a rule level is the ring offsets plus a bit mask:
+//   once:   bit i = ring i has been turned (it may not be turned again)
+//   lockon: bit i = ring i has settled (it is locked; a locked ring also pins the rings bridged to it)
+// ---------------------------------------------------------------------------------------------
+
+export type RuleLevel = Pick<Level, 'k' | 'n' | 'sym' | 'groups'> & { rule?: Rule };
+export type RingDyn = 'free' | 'used' | 'locked' | 'pinned';
+
+const bitOf = (i: number) => 1 << i;
+
+function partnersOf(L: Pick<Level, 'groups'>, i: number): number[] {
+  const out: number[] = [];
+  for (const g of L.groups) if (g.some(([r]) => r === i)) for (const [j] of g) if (j !== i) out.push(j);
+  return out;
+}
+
+/** Mask a level starts with (lockon: rings that already sit right start locked). */
+export function startMask(L: RuleLevel, offs: number[]): number {
+  if (L.rule !== 'lockon') return 0;
+  let m = 0;
+  for (let r = 0; r < L.k; r++) if (L.sym[r].indexOf(mod(offs[r], L.n)) >= 0) m |= bitOf(r);
+  return m;
+}
+
+/** Which rings cannot be dragged right now, and why. */
+export function ringStates(L: RuleLevel, mask: number): RingDyn[] {
+  const out = new Array<RingDyn>(L.k).fill('free');
+  if (!L.rule) return out;
+  for (let i = 0; i < L.k; i++) if (mask & bitOf(i)) out[i] = L.rule === 'once' ? 'used' : 'locked';
+  if (L.rule === 'lockon') {
+    for (let i = 0; i < L.k; i++) {
+      if (out[i] === 'free' && partnersOf(L, i).some((j) => mask & bitOf(j))) out[i] = 'pinned';
+    }
+  }
+  return out;
+}
+
+/** One drag under the level's rule; null when the rule forbids it. */
+export function ruleMove(L: RuleLevel, offs: number[], mask: number, i: number, d: number): { offs: number[]; mask: number } | null {
+  if (!L.rule) return { offs: applyMove(L, offs, i, d), mask };
+  if (mask & bitOf(i)) return null;
+  if (L.rule === 'lockon') for (const j of partnersOf(L, i)) if (mask & bitOf(j)) return null;
+  const nx = applyMove(L, offs, i, d);
+  let nm = mask;
+  if (L.rule === 'once') nm |= bitOf(i);
+  else for (let r = 0; r < L.k; r++) if (L.sym[r].indexOf(nx[r]) >= 0) nm |= bitOf(r);
+  return { offs: nx, mask: nm };
+}
+
+/** Shortest list of drags {ring, d} that solves the level from this state; null = dead end. */
+export function solveRule(L: RuleLevel, offs: number[], mask: number): { ring: number; d: number }[] | null {
+  if (isSolved(L, offs)) return [];
+  const { k, n } = L;
+  const M = 1 << k;
+  const size = Math.pow(n, k) * M;
+  const from = new Int32Array(size).fill(-1);
+  const via = new Int16Array(size);
+  const queue = new Int32Array(size);
+  const start = encode(L, offs) * M + mask;
+  from[start] = start;
+  queue[0] = start;
+  let qh = 0;
+  let qt = 1;
+  const cur = new Array<number>(k);
+  while (qh < qt) {
+    const s = queue[qh++];
+    const m = s % M;
+    decode(L, (s - m) / M, cur);
+    for (let i = 0; i < k; i++) {
+      for (let d = 1; d < n; d++) {
+        const r = ruleMove(L, cur, m, i, d);
+        if (!r) continue;
+        const key = encode(L, r.offs) * M + r.mask;
+        if (from[key] !== -1) continue;
+        from[key] = s;
+        via[key] = i * 16 + d;
+        if (isSolved(L, r.offs)) {
+          const path: { ring: number; d: number }[] = [];
+          for (let q = key; q !== start; q = from[q]) path.push({ ring: via[q] >> 4, d: via[q] & 15 });
+          return path.reverse();
+        }
+        queue[qt++] = key;
+      }
+    }
+  }
+  return null;
+}
+
+export function hintRule(L: RuleLevel, offs: number[], mask: number): Hint | null {
+  const path = solveRule(L, offs, mask);
+  if (!path || !path.length) return null;
+  const { ring, d } = path[0];
+  return { ring, steps: d > L.n / 2 ? d - L.n : d };
 }

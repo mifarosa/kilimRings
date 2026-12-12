@@ -16,7 +16,7 @@ export function MapScreen({ onBack, onPick }: { onBack: () => void; onPick: (idx
     for (let q = 0; q < PER_PANO; q++) {
       const idx = pi * PER_PANO + q;
       const s = save.stars[idx] || 0;
-      const lock = idx > save.unlocked;
+      const lock = idx > save.unlocked && !P.proto;
       got += s;
       total += s;
       chips.push(

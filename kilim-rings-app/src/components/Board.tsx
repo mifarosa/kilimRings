@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, PanResponder, View } from 'react-native';
 import Svg, { Circle, G, Line, Path, Rect } from 'react-native-svg';
 import { GAP, INNER, innerFor, OUTER, ringRadii } from '../engine/geometry';
-import type { Level } from '../engine/levels';
+import type { Level, RingDyn } from '../engine/levels';
 import { RingPaths } from './RingPaths';
 
 export interface BoardHandle {
@@ -19,11 +19,13 @@ interface Props {
   /** Current logical offsets (used to draw the "correct ring" outline). */
   offs: number[];
   assist: boolean;
+  /** Rule state per ring: used / locked / pinned rings cannot be dragged. */
+  dyn?: RingDyn[];
   hintRing: number;
   celebrate: boolean;
   disabled: boolean;
   onTick: () => void;
-  onLockedTap: () => void;
+  onLockedTap: (ring: number) => void;
   /** Called after a drag settles; steps is the signed number of segments (0 = no move). */
   onMove: (ring: number, steps: number) => void;
   handleRef: React.MutableRefObject<BoardHandle | null>;
@@ -32,7 +34,7 @@ interface Props {
 const VB = '-200 -200 400 400';
 const DUR = 130;
 
-export function Board({ level: L, size, big, offs, assist, hintRing, celebrate, disabled, onTick, onLockedTap, onMove, handleRef }: Props) {
+export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebrate, disabled, onTick, onLockedTap, onMove, handleRef }: Props) {
   const radii = useMemo(() => ringRadii(L.k), [L.k]);
   const stepDeg = 360 / L.n;
   const rot = useRef<Animated.Value[]>([]);
@@ -44,8 +46,8 @@ export function Board({ level: L, size, big, offs, assist, hintRing, celebrate, 
   }
 
   // latest props for the (created-once) responder callbacks
-  const live = useRef({ L, size, disabled, onTick, onLockedTap, onMove, radii });
-  live.current = { L, size, disabled, onTick, onLockedTap, onMove, radii };
+  const live = useRef({ L, size, disabled, onTick, onLockedTap, onMove, radii, dyn });
+  live.current = { L, size, disabled, onTick, onLockedTap, onMove, radii, dyn };
   const anim = useRef(false);
   const drag = useRef<null | {
     ring: number; last: number; total: number; base: number; lastStep: number;
@@ -120,8 +122,8 @@ export function Board({ level: L, size, big, offs, assist, hintRing, celebrate, 
           const p = toBoard(ne.pageX, ne.pageY, ox, oy);
           const i = ringAt(p.x, p.y);
           if (i < 0) return false;
-          if (c.L.locked[i]) {
-            c.onLockedTap();
+          if (c.L.locked[i] || (c.dyn && c.dyn[i] && c.dyn[i] !== 'free')) {
+            c.onLockedTap(i);
             return false;
           }
           // a ring can sit in several (chained) bridge groups: every partner follows the drag
@@ -226,7 +228,7 @@ export function Board({ level: L, size, big, offs, assist, hintRing, celebrate, 
           }}
         >
           <Svg width={size} height={size} viewBox={VB}>
-            <RingPaths seq={seq} pal={L.pal} r1={radii[i][0]} r2={radii[i][1]} big={big} />
+            <RingPaths seq={seq} pal={L.pal} r1={radii[i][0]} r2={radii[i][1]} big={big} skin={L.skin} />
           </Svg>
         </Animated.View>
       ))}
@@ -240,6 +242,19 @@ export function Board({ level: L, size, big, offs, assist, hintRing, celebrate, 
                 <Path d="M-5 -3v-4a5 5 0 0 1 10 0v4" fill="none" stroke="#f3b94a" strokeWidth={2.4} />
               </G>
             ) : null,
+          )}
+          {dyn?.map((st, i) =>
+            st === 'free' ? null : (
+              <G key={`dy${i}`}>
+                <Circle r={(radii[i][0] + radii[i][1]) / 2} fill="none" stroke="rgba(20,12,36,0.55)" strokeWidth={radii[i][1] - radii[i][0]} />
+                {st === 'locked' ? (
+                  <G transform={`translate(0 ${-(radii[i][0] + radii[i][1]) / 2})`}>
+                    <Rect x={-9} y={-3} width={18} height={14} rx={3} fill="#2a1f3d" stroke="#f3b94a" strokeWidth={2} />
+                    <Path d="M-5 -3v-4a5 5 0 0 1 10 0v4" fill="none" stroke="#f3b94a" strokeWidth={2.4} />
+                  </G>
+                ) : null}
+              </G>
+            ),
           )}
           {L.groups.map((g, gi) => {
             // one dotted bridge per group, each group on its own spoke so they never overlap
