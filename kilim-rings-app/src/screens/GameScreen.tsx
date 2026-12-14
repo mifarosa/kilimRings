@@ -7,8 +7,8 @@ import { Board, type BoardHandle } from '../components/Board';
 import { RingPaths } from '../components/RingPaths';
 import { Btn, IconBtn } from '../components/ui';
 import { ringRadii } from '../engine/geometry';
-import { applyMove, buildLevel, hintFor, hintRule, isSolved, LEVEL_COUNT, PANOS, ringStates, ruleMove, solveRule, starsFor, startMask, type Level } from '../engine/levels';
-import { haptic, playSfx } from '../feedback';
+import { applyMove, buildLevel, colorAt, hintFor, hintRule, isSolved, LEVEL_COUNT, PANOS, ringStates, ruleMove, solveRule, starsFor, startMask, type Level } from '../engine/levels';
+import { haptic, playMelody, playNote, playSfx } from '../feedback';
 import { C, SERIF } from '../theme';
 
 interface Game {
@@ -63,6 +63,11 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
   const [win, setWin] = useState<null | { stars: number }>(null);
   const [boardSize, setBoardSize] = useState(0);
   const [zoom, setZoom] = useState(false);
+  // memory mode: the target flashes at the start and can be peeked at twice more
+  const [peek, setPeek] = useState(L.mode === 'memory');
+  const [peeks, setPeeks] = useState(2);
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const melodyStop = useRef<() => void>(() => {});
   const { width: winW } = useWindowDimensions();
   const [toastMsg, setToastMsg] = useState('');
   const toastOp = useRef(new Animated.Value(0)).current;
@@ -79,7 +84,13 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   useEffect(() => {
     if (L.tips.length) toast(L.tips.map((k) => (S as any)[k] as string).join('  '), 5200);
+    let h: ReturnType<typeof setTimeout> | undefined;
+    if (L.mode === 'memory') peekTimer.current = setTimeout(() => setPeek(false), 4500);
+    if (L.mode === 'sound' && L.melody) h = setTimeout(() => (melodyStop.current = playMelody(L.melody!, opt.sound)), 900);
     return () => {
+      clearTimeout(h);
+      melodyStop.current();
+      clearTimeout(peekTimer.current);
       clearTimeout(toastTimer.current);
       clearTimeout(winTimer.current);
     };
@@ -98,7 +109,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     if (G.done || !isSolved(L, G.offs)) return;
     G.done = true;
     setDone(true);
-    playSfx('win', opt.sound);
+    if (L.mode === 'sound' && L.melody) melodyStop.current = playMelody(L.melody, opt.sound);
+    else playSfx('win', opt.sound);
     haptic.win(opt.haptic);
     const st = starsFor(G.moves, L.par);
     update((s) => ({
@@ -154,7 +166,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       G.offs = applyMove(L, G.offs, ring, steps);
       G.moves++;
       handle.current?.snapTo(G.offs);
-      playSfx('snap', opt.sound);
+      if (L.mode === 'sound') playNote(colorAt(L, ring, 0, G.offs[ring]), opt.sound);
+      else playSfx('snap', opt.sound);
       haptic.snap(opt.haptic);
     }
     sync();
@@ -233,22 +246,58 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.gTitle} testID="g-title">{t('level')} {L.idx + 1} / {LEVEL_COUNT}</Text>
           <Text style={styles.gSub}>{t('pano')} {L.pano + 1} · {PANOS[L.pano].name}</Text>
+          {L.mode && <Text style={styles.gRule} testID="g-goal">{t('goal')}: {t(('m_' + L.mode) as any)}</Text>}
           {L.rule && <Text style={styles.gRule} testID="g-rule">{t('rule')}: {t(L.rule === 'once' ? 'r_once' : 'r_lockon')}</Text>}
         </View>
-        <Pressable
-          testID="target-thumb"
-          accessibilityRole="button"
-          accessibilityLabel={t('targetZoom')}
-          onPress={() => setZoom(true)}
-          style={{ alignItems: 'center', gap: 2 }}
-        >
-          <Svg width={72} height={72} viewBox="-200 -200 400 400">
-            {L.seqs.map((s, i) => (
-              <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big={opt.contrast} skin={L.skin} />
-            ))}
-          </Svg>
-          <Text style={styles.targetLbl}>{t('target')} 🔍</Text>
-        </Pressable>
+        {!L.mode && (
+          <Pressable
+            testID="target-thumb"
+            accessibilityRole="button"
+            accessibilityLabel={t('targetZoom')}
+            onPress={() => setZoom(true)}
+            style={{ alignItems: 'center', gap: 2 }}
+          >
+            <Svg width={72} height={72} viewBox="-200 -200 400 400">
+              {L.seqs.map((s, i) => (
+                <RingPaths key={i} seq={s} pal={L.pal} r1={R[i][0]} r2={R[i][1]} big={opt.contrast} skin={L.skin} />
+              ))}
+            </Svg>
+            <Text style={styles.targetLbl}>{t('target')} 🔍</Text>
+          </Pressable>
+        )}
+        {L.mode === 'memory' && (
+          <Pressable
+            testID="peek"
+            accessibilityRole="button"
+            accessibilityLabel={t('peek')}
+            disabled={peeks <= 0 || peek}
+            onPress={() => {
+              setPeeks((q) => q - 1);
+              setPeek(true);
+              clearTimeout(peekTimer.current);
+              peekTimer.current = setTimeout(() => setPeek(false), 3000);
+            }}
+            style={[styles.modeBtn, (peeks <= 0 || peek) && { opacity: 0.4 }]}
+          >
+            <Text style={styles.modeGlyph}>👁</Text>
+            <Text style={styles.targetLbl}>{t('peek')} {peeks}</Text>
+          </Pressable>
+        )}
+        {L.mode === 'sound' && (
+          <Pressable
+            testID="listen"
+            accessibilityRole="button"
+            accessibilityLabel={t('listen')}
+            onPress={() => {
+              melodyStop.current();
+              melodyStop.current = playMelody(L.melody ?? [], opt.sound);
+            }}
+            style={styles.modeBtn}
+          >
+            <Text style={styles.modeGlyph}>🔊</Text>
+            <Text style={styles.targetLbl}>{t('listen')}</Text>
+          </Pressable>
+        )}
       </View>
 
       <View
@@ -261,7 +310,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
             size={boardSize}
             big={opt.contrast}
             offs={offs}
-            assist={opt.assist}
+            assist={opt.assist && !L.goalSet}
             dyn={L.rule ? dyn : undefined}
             hintRing={hintRing}
             celebrate={done}
@@ -295,8 +344,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         <Text style={{ color: C.ink, fontSize: 14, textAlign: 'center' }}>{toastMsg}</Text>
       </Animated.View>
 
-      {zoom && (
-        <Pressable testID="target-zoom" style={styles.zoom} onPress={() => setZoom(false)} accessibilityLabel={t('close')}>
+      {(zoom || peek) && (
+        <Pressable testID="target-zoom" style={styles.zoom} onPress={() => { setZoom(false); setPeek(false); }} accessibilityLabel={t('close')}>
           <Text style={styles.zoomTitle}>{t('target')}</Text>
           <Svg width={Math.min(winW - 32, 420)} height={Math.min(winW - 32, 420)} viewBox="-200 -200 400 400">
             {L.seqs.map((s, i) => (
@@ -337,6 +386,8 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56 },
   gTitle: { color: C.ink, fontWeight: '800', fontSize: 18 },
   gSub: { color: C.muted, fontSize: 13 },
+  modeBtn: { alignItems: 'center', gap: 2, width: 72 },
+  modeGlyph: { fontSize: 36, lineHeight: 44 },
   gRule: { color: C.gold, fontSize: 13, fontWeight: '700' },
   stuck: { color: '#ff9d8f', textAlign: 'center', fontWeight: '700', paddingBottom: 8 },
   targetLbl: { fontSize: 10, color: C.muted, textTransform: 'uppercase', letterSpacing: 1 },

@@ -7,7 +7,14 @@ export type Style = 'kilim' | 'cini' | 'ramp' | 'mosaic';
 /** Extra rule of a panel: 'once' = each ring may be turned one time; 'lockon' = a ring that settles locks. */
 export type Rule = 'once' | 'lockon';
 /** How the wedges are drawn (default: colour + motif). */
-export type Skin = 'zebra' | 'dots';
+export type Skin = 'zebra' | 'dots' | 'path';
+/**
+ * Game modes (besides the classic 'match' with a target pattern):
+ * path: open a corridor for the ball; neighbor: no equal colours across neighbouring rings;
+ * ray: every spoke one colour; mirror: every ring left-right symmetric; memory: match, target only flashes;
+ * sound: find the colours whose notes make the melody.
+ */
+export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound';
 
 export interface Pano {
   name: string;
@@ -25,6 +32,7 @@ export interface Pano {
   chain?: boolean;
   rule?: Rule;
   skin?: Skin;
+  mode?: Mode;
   /** prototype panel: always open, does not move the story progress */
   proto?: boolean;
   pal: string[];
@@ -50,6 +58,11 @@ export interface Level {
   dist: Uint8Array;
   rule?: Rule;
   skin?: Skin;
+  mode?: Mode;
+  /** modes whose goal is not a product of per-ring offsets: 1 = solved state (index = encode(offs)) */
+  goalSet?: Uint8Array;
+  /** sound mode: target colour per ring, read at the reader line */
+  melody?: number[];
 }
 
 export const PER_PANO = 5;
@@ -58,7 +71,7 @@ const CINI = ['#1f4e9c', '#f4f1e6', '#27a3b8', '#c8452d', '#e8b04a', '#2b6f4e'];
 const EBRU = ['#2a3a8f', '#59b3c9', '#f2d16b', '#e0793b', '#a8325a', '#4c9a6a'];
 const MOZAIK = ['#b3382c', '#f0c14b', '#2f7f86', '#efe4c8', '#6b3f8c', '#3f7d4e'];
 
-export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye'];
+export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar'];
 
 export const PANOS: Pano[] = [
   { name: 'Konya', chapter: 0, style: 'kilim', grp: 2, rings: 2, n: 8, colors: 4, links: 0, locks: 0, pal: ['#b8322a', '#e8b04a', '#1f6f78', '#f1e4c3', '#5b3a8a', '#d9702f'] },
@@ -93,6 +106,13 @@ export const PANOS: Pano[] = [
   // ---- chapter 5: Atelier (prototype). New rules and looks; small boards because the solver tracks the rule state too.
   { name: 'Zebra', chapter: 4, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, rule: 'once', skin: 'zebra', proto: true, pal: ['#6b1f3a', '#2a3a8f', '#8f4a1d', '#1f6f78', '#3f7d4e', '#5b3a8a'] },
   { name: 'Benek', chapter: 4, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, rule: 'lockon', skin: 'dots', proto: true, pal: ['#c8452d', '#e8b04a', '#2f7f86', '#6b3f8c', '#3f7d4e', '#d9702f'] },
+  // ---- chapter 6: Modes (prototype), one panel per mode. 4 rings, 8 segments.
+  { name: 'Yol', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, mode: 'path', skin: 'path', proto: true, pal: ['#0d0a14', '#b3382c', '#2f7f86', '#e8b04a'] },
+  { name: 'Komşu Renk', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 2, locks: 0, chain: true, mode: 'neighbor', proto: true, pal: MOZAIK },
+  { name: 'Işın', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'ray', proto: true, pal: EBRU },
+  { name: 'Ayna', chapter: 5, style: 'kilim', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'mirror', proto: true, pal: CINI },
+  { name: 'Hafıza', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'memory', proto: true, pal: MOZAIK },
+  { name: 'Ses', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 2, locks: 0, chain: true, mode: 'sound', proto: true, pal: ['#c8452d', '#e8b04a', '#2f8f83', '#6b3f8c', '#3f7d4e', '#2a3a8f'] },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -227,7 +247,8 @@ export function applyMove(L: Pick<Level, 'k' | 'n' | 'groups'>, offs: number[], 
   return r;
 }
 
-export function isSolved(L: Pick<Level, 'k' | 'n' | 'sym'>, offs: number[]): boolean {
+export function isSolved(L: Pick<Level, 'k' | 'n' | 'sym'> & { goalSet?: Uint8Array }, offs: number[]): boolean {
+  if (L.goalSet) return L.goalSet[encode(L, offs)] === 1;
   for (let i = 0; i < L.k; i++) {
     if (L.sym[i].indexOf(mod(offs[i], L.n)) < 0) return false;
   }
@@ -235,7 +256,7 @@ export function isSolved(L: Pick<Level, 'k' | 'n' | 'sym'>, offs: number[]): boo
 }
 
 /** Multi-source BFS from every solved state: dist[state] = minimum number of moves left. */
-function solveSpace(L: Pick<Level, 'k' | 'n' | 'sym' | 'locked' | 'groups'>): Uint8Array {
+function solveSpace(L: Pick<Level, 'k' | 'n' | 'sym' | 'locked' | 'groups'> & { goalSet?: Uint8Array }): Uint8Array {
   const { k, n } = L;
   const size = Math.pow(n, k);
   const dist = new Uint8Array(size).fill(255);
@@ -257,7 +278,14 @@ function solveSpace(L: Pick<Level, 'k' | 'n' | 'sym' | 'locked' | 'groups'>): Ui
       build(i + 1, cur);
     }
   };
-  build(0, new Array<number>(k).fill(0));
+  if (L.goalSet) {
+    for (let e = 0; e < size; e++) if (L.goalSet[e]) {
+      dist[e] = 0;
+      queue[qt++] = e;
+    }
+  } else {
+    build(0, new Array<number>(k).fill(0));
+  }
   const pw: number[] = [];
   for (let i = 0, m = 1; i < k; i++, m *= n) pw.push(m);
   // moves[i] = [ring, ratio] pairs that change when ring i is dragged (itself + linked partners)
@@ -301,14 +329,24 @@ export function buildLevel(idx: number): Level {
   const rng = mulberry32(1000 + idx * 7919);
   const k = P.rings;
   const n = P.n;
-  const seqs: number[][] = [];
-  const sym: number[][] = [];
+  let seqs: number[][] = [];
+  let sym: number[][] = [];
+  let goalSet: Uint8Array | undefined;
+  let melody: number[] | undefined;
   const locked = new Array<boolean>(k).fill(false);
   const groups: Group[] = [];
   const tips: string[] = [];
-  for (let i = 0; i < k; i++) {
-    seqs.push(makeSeq(rng, n, P.colors, P.style));
-    sym.push(symSet(seqs[i]));
+  if (P.mode) {
+    const m = buildModeBoard(P.mode, rng, k, n, P.colors);
+    seqs = m.seqs;
+    sym = m.sym;
+    goalSet = m.goalSet;
+    melody = m.melody;
+  } else {
+    for (let i = 0; i < k; i++) {
+      seqs.push(makeSeq(rng, n, P.colors, P.style));
+      sym.push(symSet(seqs[i]));
+    }
   }
   const adv = inP >= 2; // links and locks appear from the 3rd level of a panel
   if (adv && P.locks) {
@@ -354,9 +392,10 @@ export function buildLevel(idx: number): Level {
     }
     if (groups.length) tips.push(P.grp === 2 ? 't_link' : 't_group');
   }
+  if (P.mode && inP === 0) tips.splice(0, tips.length, 'm_' + P.mode);
   if (idx === 0) tips.splice(0, tips.length, 't_drag');
 
-  const dist = solveSpace({ k, n, sym, locked, groups });
+  const dist = solveSpace({ k, n, sym, locked, groups, goalSet });
 
   if (P.rule) {
     // rule panels: the start is picked by a search that knows the rule (a plain distance would be wrong)
@@ -399,7 +438,9 @@ export function buildLevel(idx: number): Level {
   // so that coupling rings together never makes a level easier than the plain levels before it
   // chained levels: moves are commutative, so par can never exceed the ring count; ask for 2 below it
   // on the first chained level of a panel and the full ring count on the last one
-  const tp = adv && groups.length && P.chain
+  const tp = P.mode
+    ? [2, 2, 3, 3, 4][inP]
+    : adv && groups.length && P.chain
     ? Math.max(3, Math.min(k, k - 2 + (inP - 2)))
     : P.chapter === 0
       ? Math.max(2, Math.min(9, dof + Math.floor(inP / 2)))
@@ -414,7 +455,14 @@ export function buildLevel(idx: number): Level {
       for (const i of free) offs[i] = Math.floor(rng() * n);
     } else {
       // bigger groups: most random states are unreachable, so scramble a solved state instead
-      for (let i = 0; i < k; i++) offs[i] = locked[i] ? 0 : sym[i][0];
+      if (goalSet) {
+        // goal is not a product of rings: start from a random solved state
+        const goals: number[] = [];
+        for (let e = 0; e < goalSet.length; e++) if (goalSet[e]) goals.push(e);
+        decode({ k, n }, goals[Math.floor(rng() * goals.length)], offs);
+      } else {
+        for (let i = 0; i < k; i++) offs[i] = locked[i] ? 0 : sym[i][0];
+      }
       const steps = tp + 2 + Math.floor(rng() * 4);
       for (let m = 0; m < steps; m++) {
         const ring = free[Math.floor(rng() * free.length)];
@@ -436,7 +484,7 @@ export function buildLevel(idx: number): Level {
     best[free[0]] = 1;
   }
   const par = dist[encode({ k, n }, best)];
-  return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: best, par, dist, skin: P.skin };
+  return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: best, par, dist, skin: P.skin, mode: P.mode, goalSet, melody };
 }
 
 export interface Hint {
@@ -561,4 +609,122 @@ export function hintRule(L: RuleLevel, offs: number[], mask: number): Hint | nul
   if (!path || !path.length) return null;
   const { ring, d } = path[0];
   return { ring, steps: d > L.n / 2 ? d - L.n : d };
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Modes. Colour of ring i at board position p (0 = first wedge clockwise of the top) is
+// seqs[i][(p - off_i) mod n], the same rotation the Board draws.
+// ---------------------------------------------------------------------------------------------
+
+type Cells = Pick<Level, 'seqs' | 'k' | 'n'>;
+
+export const colorAt = (L: Pick<Level, 'seqs' | 'n'>, ring: number, pos: number, off: number) => L.seqs[ring][mod(pos - off, L.n)];
+
+/** Neighbor mode: [ringPair, position] where ring i and ring i+1 show the same colour. */
+export function conflicts(L: Cells, offs: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < L.k - 1; i++) {
+    for (let p = 0; p < L.n; p++) if (colorAt(L, i, p, offs[i]) === colorAt(L, i + 1, p, offs[i + 1])) out.push([i, p]);
+  }
+  return out;
+}
+
+/** Path mode: positions where every ring has a gap (value 0), i.e. a corridor from hub to rim. */
+export function openPositions(L: Cells, offs: number[]): number[] {
+  const out: number[] = [];
+  for (let p = 0; p < L.n; p++) {
+    let ok = true;
+    for (let i = 0; i < L.k && ok; i++) ok = colorAt(L, i, p, offs[i]) === 0;
+    if (ok) out.push(p);
+  }
+  return out;
+}
+
+/** Ray mode: positions where every ring shows the same colour. */
+export function uniformRays(L: Cells, offs: number[]): number[] {
+  const out: number[] = [];
+  for (let p = 0; p < L.n; p++) {
+    let ok = true;
+    for (let i = 1; i < L.k && ok; i++) ok = colorAt(L, i, p, offs[i]) === colorAt(L, 0, p, offs[0]);
+    if (ok) out.push(p);
+  }
+  return out;
+}
+
+/** Offsets at which a ring reads the same left and right of the vertical axis. */
+export function mirrorSet(seq: number[]): number[] {
+  const n = seq.length;
+  const out: number[] = [];
+  for (let o = 0; o < n; o++) {
+    const r = rotSeq(seq, o);
+    let ok = true;
+    for (let k = 0; k < n && ok; k++) ok = r[k] === r[n - 1 - k];
+    if (ok) out.push(o);
+  }
+  return out;
+}
+
+function goalSetOf(L: Cells, test: (offs: number[]) => boolean): { set: Uint8Array; count: number } {
+  const size = Math.pow(L.n, L.k);
+  const set = new Uint8Array(size);
+  const offs = new Array<number>(L.k);
+  let count = 0;
+  for (let e = 0; e < size; e++) {
+    decode(L, e, offs);
+    if (test(offs)) {
+      set[e] = 1;
+      count++;
+    }
+  }
+  return { set, count };
+}
+
+function buildModeBoard(mode: Mode, rng: () => number, k: number, n: number, colors: number) {
+  const all = Array.from({ length: n }, (_, o) => o);
+  for (let attempt = 0; attempt < 80; attempt++) {
+    let seqs: number[][] = [];
+    let sym: number[][] = [];
+    let melody: number[] | undefined;
+    if (mode === 'path') {
+      // value 0 = gap, 1.. = wall colours
+      for (let i = 0; i < k; i++) {
+        const seq = Array.from({ length: n }, () => 1 + Math.floor(rng() * (colors - 1)));
+        const gaps = rng() < 0.3 ? 3 : 2;
+        for (let g = 0; g < gaps; g++) seq[Math.floor(rng() * n)] = 0;
+        seqs.push(seq);
+      }
+    } else if (mode === 'ray') {
+      const base = makeSeq(rng, n, colors, 'mosaic');
+      for (let i = 0; i < k; i++) seqs.push(rotSeq(base, Math.floor(rng() * n)));
+    } else if (mode === 'mirror') {
+      for (let i = 0; i < k; i++) seqs.push(makeSeq(rng, n, colors, 'kilim'));
+    } else {
+      for (let i = 0; i < k; i++) seqs.push(makeSeq(rng, n, colors, 'mosaic'));
+    }
+    const space = Math.pow(n, k);
+    if (mode === 'path' || mode === 'neighbor' || mode === 'ray') {
+      const L = { seqs, k, n };
+      const test = mode === 'path' ? (o: number[]) => openPositions(L, o).length > 0
+        : mode === 'neighbor' ? (o: number[]) => conflicts(L, o).length === 0
+        : (o: number[]) => uniformRays(L, o).length === n;
+      const { set, count } = goalSetOf(L, test);
+      const hi = mode === 'ray' ? space : mode === 'path' ? space * 0.05 : space * 0.1;
+      if (count < (mode === 'ray' ? n : 3) || count > hi) continue;
+      sym = seqs.map(() => all);
+      return { seqs, sym, goalSet: set, melody };
+    }
+    if (mode === 'mirror') sym = seqs.map(mirrorSet);
+    else if (mode === 'sound') {
+      melody = seqs.map((q) => q[Math.floor(rng() * n)]);
+      if (new Set(melody).size < 3) continue; // a melody needs some variety
+      // ring i is right when its first wedge (the one at the reader line) has the melody colour
+      sym = seqs.map((q, i) => all.filter((o) => q[mod(-o, n)] === melody![i]));
+    } else sym = seqs.map(symSet);
+    if (sym.some((x) => x.length === 0 || x.length === n)) continue;
+    return { seqs, sym, goalSet: undefined, melody };
+  }
+  // never expected: a plain, solvable board
+  const seqs = Array.from({ length: k }, () => makeSeq(rng, n, colors, 'mosaic'));
+  return { seqs, sym: seqs.map(symSet), goalSet: undefined as Uint8Array | undefined, melody: undefined as number[] | undefined };
 }

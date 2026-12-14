@@ -11,6 +11,22 @@ const ctx: any = {};
 vm.createContext(ctx);
 vm.runInContext(code, ctx);
 
+const md = (x: number, n: number) => ((x % n) + n) % n;
+/** Independent re-statement of each mode's goal; the solved state found by the hints must satisfy it. */
+function checkMode(a: ReturnType<typeof buildLevel>, offs: number[], i: number) {
+  const at = (r: number, p: number) => a.seqs[r][md(p - offs[r], a.n)];
+  const positions = Array.from({ length: a.n }, (_, p) => p);
+  if (a.mode === 'path') assert.ok(positions.some((p) => a.seqs.every((_, r) => at(r, p) === 0)), `path corridor L${i}`);
+  if (a.mode === 'neighbor') {
+    for (let r = 0; r < a.k - 1; r++) for (const p of positions) assert.notEqual(at(r, p), at(r + 1, p), `neighbor clash L${i}`);
+  }
+  if (a.mode === 'ray') for (const p of positions) assert.ok(a.seqs.every((_, r) => at(r, p) === at(0, p)), `ray L${i}`);
+  if (a.mode === 'mirror') for (let r = 0; r < a.k; r++) for (const p of positions) assert.equal(at(r, p), at(r, a.n - 1 - p), `mirror L${i}`);
+  if (a.mode === 'sound') for (let r = 0; r < a.k; r++) assert.equal(at(r, 0), a.melody![r], `melody L${i}`);
+  if (a.mode === 'memory') for (let r = 0; r < a.k; r++) assert.ok(a.sym[r].includes(md(offs[r], a.n)), `memory L${i}`);
+  // a freshly built level is never solved at the start
+  assert.ok(!isSolved(a, a.start), `start not solved L${i}`);
+}
 let pars: number[] = [];
 const t0 = Date.now();
 // Panels 0-6 are untouched PWA levels; later panels use chained bridges (harder), so they only need to be solvable.
@@ -48,6 +64,7 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
     moves++;
     assert.ok(moves <= 40, `loop L${i}`);
   }
+  if (a.mode) checkMode(a, offs, i);
   assert.ok(a.par >= 1 && a.par <= 12, `par sane L${i}: ${a.par}`);
   assert.equal(moves, a.par, `hint path = par L${i}`);
   pars.push(a.par);
