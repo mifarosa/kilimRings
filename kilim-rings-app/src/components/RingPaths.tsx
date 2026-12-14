@@ -75,6 +75,15 @@ export const RingPaths = React.memo(function RingPaths({ seq, pal, r1, r2, big, 
     const a0 = j * step + 0.6;
     const a1 = (j + 1) * step - 0.6;
     const col = pal[seq[j]];
+    if (skin === 'path') {
+      // value 0 = gap (a hole to roll through), anything else is a wall
+      out.push(
+        seq[j] === 0
+          ? <Path key={`g${j}`} d={wedge(r1, r2, a0, a1)} fill="#0b0716" stroke="#3a2c52" strokeWidth={1.5} strokeDasharray="3 3" />
+          : <Path key={`w${j}`} d={wedge(r1, r2, a0, a1)} fill={col} stroke="#241a3d" strokeWidth={2} />,
+      );
+      continue;
+    }
     if (skin === 'zebra') {
       out.push(...zebraWedge(j, seq[j], r1, r2, a0, a1, col, '#241a3d'));
       continue;

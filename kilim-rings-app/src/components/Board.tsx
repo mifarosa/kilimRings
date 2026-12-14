@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, PanResponder, View } from 'react-native';
 import Svg, { Circle, G, Line, Path, Rect } from 'react-native-svg';
-import { GAP, INNER, innerFor, OUTER, ringRadii } from '../engine/geometry';
-import type { Level, RingDyn } from '../engine/levels';
+import { GAP, INNER, innerFor, OUTER, pt, ringRadii } from '../engine/geometry';
+import { conflicts, openPositions, uniformRays, type Level, type RingDyn } from '../engine/levels';
 import { RingPaths } from './RingPaths';
 
 export interface BoardHandle {
@@ -185,6 +185,16 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
     });
   }
 
+  // path mode: the ball rolls out through the corridor once it is open
+  const ball = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (L.mode === 'path' && celebrate) {
+      Animated.timing(ball, { toValue: 1, duration: 750, easing: Easing.in(Easing.quad), useNativeDriver: true }).start();
+    } else {
+      ball.setValue(0);
+    }
+  }, [celebrate, L.mode, ball]);
+
   // pulsing glow for hint ring / celebration
   const pulse = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -268,8 +278,34 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
               </G>
             );
           })}
+          {L.mode === 'mirror' && (
+            <Line x1={0} y1={-OUTER - 8} x2={0} y2={OUTER + 8} stroke="#f3b94a" strokeWidth={2} strokeDasharray="7 6" opacity={0.85} />
+          )}
+          {L.mode === 'neighbor' &&
+            conflicts(L, offs).map(([i, p]) => {
+              const [x, y] = pt((radii[i][0] + radii[i + 1][1]) / 2, (p + 0.5) * stepDeg);
+              return <Circle key={`cf${i}-${p}`} cx={x} cy={y} r={5.5} fill="#e5484d" stroke="#fff" strokeWidth={1.5} />;
+            })}
+          {L.mode === 'ray' &&
+            uniformRays(L, offs).map((p) => {
+              const a = pt(innerFor(L.k), (p + 0.5) * stepDeg);
+              const b = pt(OUTER + 2, (p + 0.5) * stepDeg);
+              return <Line key={`ry${p}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#f3b94a" strokeWidth={3} strokeLinecap="round" opacity={0.9} />;
+            })}
+          {L.mode === 'sound' && (() => {
+            const a = pt(innerFor(L.k), stepDeg / 2);
+            const b = pt(OUTER + 6, stepDeg / 2);
+            return <Line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#f3b94a" strokeWidth={3} strokeLinecap="round" />;
+          })()}
+          {L.mode === 'path' && <Circle r={OUTER + 8} fill="none" stroke="#f3b94a" strokeWidth={2} strokeDasharray="2 8" opacity={0.8} />}
           {hub}
-          <Path d="M-10 -199L10 -199L0 -184Z" fill="#f3b94a" />
+          {L.mode === 'path' && !celebrate && (
+            <G>
+              <Circle r={innerFor(L.k) * 0.55} fill="#f4f4fa" stroke="#8a8aa8" strokeWidth={2} />
+              <Circle cx={-innerFor(L.k) * 0.18} cy={-innerFor(L.k) * 0.18} r={innerFor(L.k) * 0.14} fill="#ffffff" />
+            </G>
+          )}
+          <Path d="M-10 -199L10 -199L0 -184Z" fill="#f3b94a" transform={`rotate(${L.mode === 'sound' ? stepDeg / 2 : 0})`} />
         </Svg>
       </View>
       {/* "this ring is in place" outlines */}
@@ -283,6 +319,26 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
           })}
         </Svg>
       </Animated.View>
+      {L.mode === 'path' && (() => {
+        const sc = size / 400;
+        const br = innerFor(L.k) * 0.55 * sc;
+        const open = openPositions(L, offs)[0] ?? 0;
+        const ang = ((open + 0.5) * stepDeg * Math.PI) / 180;
+        const dist = (OUTER + 20) * sc;
+        return (
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute', left: size / 2 - br, top: size / 2 - br, width: 2 * br, height: 2 * br, borderRadius: br,
+              backgroundColor: '#f4f4fa', borderWidth: 2, borderColor: '#8a8aa8', opacity: celebrate ? 1 : 0,
+              transform: [
+                { translateX: ball.interpolate({ inputRange: [0, 1], outputRange: [0, Math.sin(ang) * dist] }) },
+                { translateY: ball.interpolate({ inputRange: [0, 1], outputRange: [0, -Math.cos(ang) * dist] }) },
+              ],
+            }}
+          />
+        );
+      })()}
       {/* hint ring */}
       {hintRing >= 0 && (
         <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, opacity: pulse }}>
