@@ -4,19 +4,23 @@ import Svg from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../AppContext';
 import { Board, type BoardHandle } from '../components/Board';
+import { SwapBoard, type Cell } from '../components/SwapBoard';
 import { RingPaths } from '../components/RingPaths';
 import { Btn, IconBtn } from '../components/ui';
 import { ringRadii } from '../engine/geometry';
 import { applyMove, buildLevel, colorAt, hintFor, hintRule, isSolved, LEVEL_COUNT, PANOS, ringStates, ruleMove, solveRule, starsFor, startMask, type Level } from '../engine/levels';
+import { applySwap, hintSwap, swapSolved } from '../engine/swap';
 import { haptic, playMelody, playNote, playSfx } from '../feedback';
 import { C, SERIF } from '../theme';
 
 interface Game {
   offs: number[];
+  /** swap mode: current wedges per ring */
+  cells: number[][];
   moves: number;
   /** rule state (once: turned rings, lockon: settled rings) */
   mask: number;
-  undo: { offs: number[]; moves: number; mask: number }[];
+  undo: { offs: number[]; cells: number[][]; moves: number; mask: number }[];
   done: boolean;
   busy: boolean;
 }
@@ -51,9 +55,13 @@ type PlayProps = {
 };
 
 function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProps) {
-  const g = useRef<Game>({ offs: L.start.slice(), moves: 0, mask: startMask(L, L.start), undo: [], done: false, busy: false });
+  const swapStart = () => (L.swapStart ?? []).map((row) => row.slice());
+  const g = useRef<Game>({ offs: L.start.slice(), cells: swapStart(), moves: 0, mask: startMask(L, L.start), undo: [], done: false, busy: false });
   const handle = useRef<BoardHandle | null>(null);
   const [offs, setOffs] = useState(L.start.slice());
+  const [cells, setCells] = useState(swapStart());
+  const [sel, setSel] = useState<Cell | null>(null);
+  const [hintCells, setHintCells] = useState<Cell[]>([]);
   const [moves, setMoves] = useState(0);
   const [mask, setMask] = useState(startMask(L, L.start));
   const [stuck, setStuck] = useState(false);
@@ -99,6 +107,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const sync = () => {
     setOffs(g.current.offs.slice());
+    setCells(g.current.cells.map((row) => row.slice()));
     setMoves(g.current.moves);
     setMask(g.current.mask);
     setCanUndo(g.current.undo.length > 0);
@@ -106,7 +115,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const checkWin = () => {
     const G = g.current;
-    if (G.done || !isSolved(L, G.offs)) return;
+    if (G.done || !(L.mode === 'swap' ? swapSolved(L.seqs, G.cells) : isSolved(L, G.offs))) return;
     G.done = true;
     setDone(true);
     if (L.mode === 'sound' && L.melody) melodyStop.current = playMelody(L.melody, opt.sound);
@@ -139,10 +148,11 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         haptic.warn(opt.haptic);
         toast(t('locked'), 1400);
         sync();
-        handle.current?.animateTo(G.offs, () => (G.busy = false));
+        if (handle.current) handle.current.animateTo(G.offs, () => (G.busy = false));
+      else G.busy = false; // swap mode has no turning rings to animate
         return;
       }
-      G.undo.push({ offs: G.offs.slice(), moves: G.moves, mask: G.mask });
+      G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
       G.offs = r.offs;
       G.mask = r.mask;
       G.moves++;
@@ -163,7 +173,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     }
     // a drag that ends where it started (no turn, or whole turns) is not a move
     if (((steps % L.n) + L.n) % L.n !== 0) {
-      G.undo.push({ offs: G.offs.slice(), moves: G.moves, mask: G.mask });
+      G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
       G.offs = applyMove(L, G.offs, ring, steps);
       G.moves++;
       handle.current?.snapTo(G.offs);
@@ -171,6 +181,33 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       else playSfx('snap', opt.sound);
       haptic.snap(opt.haptic);
     }
+    sync();
+    checkWin();
+  };
+
+  // swap mode: first tap selects, a second tap on the same ring swaps, a tap elsewhere re-selects
+  const onSwapTap = (c: Cell) => {
+    const G = g.current;
+    if (G.done) return;
+    if (!sel || sel[0] !== c[0]) {
+      setSel(c);
+      playSfx('tick', opt.sound);
+      haptic.tick(opt.haptic);
+      return;
+    }
+    setSel(null);
+    if (sel[1] === c[1]) return; // tapped the same wedge again: deselect
+    if (G.cells[c[0]][c[1]] === G.cells[sel[0]][sel[1]]) {
+      // same colour: swapping changes nothing, so it is not a move
+      haptic.tick(opt.haptic);
+      return;
+    }
+    setHintCells([]);
+    G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
+    G.cells = applySwap(G.cells, c[0], sel[1], c[1]);
+    G.moves++;
+    playSfx('snap', opt.sound);
+    haptic.snap(opt.haptic);
     sync();
     checkWin();
   };
@@ -195,6 +232,14 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const doHint = () =>
     run(() => {
+      if (L.mode === 'swap') {
+        const hs = hintSwap(L.swapMaps!, g.current.cells);
+        if (!hs) return;
+        setSel(null);
+        setHintCells([[hs.ring, hs.a], [hs.ring, hs.b]]);
+        toast(t('h_swap'), 3600);
+        return;
+      }
       const h = L.rule ? hintRule(L, g.current.offs, g.current.mask) : hintFor(L, g.current.offs);
       if (!h) {
         if (L.rule) toast(t('stuck'), 3000);
@@ -212,13 +257,17 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       const u = G.undo.pop();
       if (!u) return;
       setHintRing(-1);
+      setHintCells([]);
+      setSel(null);
       G.offs = u.offs.slice();
+      G.cells = u.cells;
       G.moves = u.moves;
       G.mask = u.mask;
       setStuck(false);
       G.busy = true;
       sync();
-      handle.current?.animateTo(G.offs, () => (G.busy = false));
+      if (handle.current) handle.current.animateTo(G.offs, () => (G.busy = false));
+      else G.busy = false; // swap mode has no turning rings to animate
     });
 
   const doRestart = () => {
@@ -230,13 +279,17 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     G.done = false;
     setDone(false);
     G.offs = L.start.slice();
+    G.cells = swapStart();
+    setSel(null);
+    setHintCells([]);
     G.moves = 0;
     G.mask = startMask(L, L.start);
     G.undo = [];
     setStuck(false);
     G.busy = true;
     sync();
-    handle.current?.animateTo(G.offs, () => (G.busy = false));
+    if (handle.current) handle.current.animateTo(G.offs, () => (G.busy = false));
+      else G.busy = false; // swap mode has no turning rings to animate
   };
 
   const R = ringRadii(L.k);
@@ -250,7 +303,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
           {L.mode && <Text style={styles.gRule} testID="g-goal">{t('goal')}: {t(('m_' + L.mode) as any)}</Text>}
           {L.rule && <Text style={styles.gRule} testID="g-rule">{t('rule')}: {t(L.rule === 'once' ? 'r_once' : 'r_lockon')}</Text>}
         </View>
-        {!L.mode && (
+        {(!L.mode || L.mode === 'swap') && (
           <Pressable
             testID="target-thumb"
             accessibilityRole="button"
@@ -305,7 +358,20 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         style={styles.boardWrap}
         onLayout={(e) => setBoardSize(Math.floor(Math.min(e.nativeEvent.layout.width, e.nativeEvent.layout.height)))}
       >
-        {boardSize > 0 && (
+        {boardSize > 0 && L.mode === 'swap' && (
+          <SwapBoard
+            level={L}
+            size={boardSize}
+            big={opt.contrast}
+            cells={cells}
+            sel={sel}
+            hint={hintCells}
+            celebrate={done}
+            disabled={done}
+            onTap={onSwapTap}
+          />
+        )}
+        {boardSize > 0 && L.mode !== 'swap' && (
           <Board
             level={L}
             size={boardSize}

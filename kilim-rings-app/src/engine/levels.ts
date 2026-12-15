@@ -3,6 +3,8 @@
  * Ported 1:1 from the PWA so level data, pars and hints are identical.
  */
 
+import { scrambleSwap, swapCost, swapDistMap } from './swap';
+
 export type Style = 'kilim' | 'cini' | 'ramp' | 'mosaic';
 /** Extra rule of a panel: 'once' = each ring may be turned one time; 'lockon' = a ring that settles locks. */
 export type Rule = 'once' | 'lockon';
@@ -14,7 +16,7 @@ export type Skin = 'zebra' | 'dots' | 'path' | 'num';
  * ray: every spoke one colour; mirror: every ring left-right symmetric; memory: match, target only flashes;
  * sound: find the colours whose notes make the melody.
  */
-export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound' | NumMode;
+export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound' | 'swap' | NumMode;
 /**
  * Number modes: every wedge holds a digit (1-5), checked per spoke (centre to rim).
  * sum: every spoke adds up to the same number; safe: every spoke has its own target;
@@ -76,6 +78,9 @@ export interface Level {
   targets?: number[];
   /** window mode: fixed covers [ring, position] that hide what passes under them */
   covers?: [number, number][];
+  /** swap mode: the scrambled board (seqs is the target) and the fewest-swaps table per ring */
+  swapStart?: number[][];
+  swapMaps?: Map<string, number>[];
 }
 
 export const PER_PANO = 5;
@@ -135,6 +140,7 @@ export const PANOS: Pano[] = [
   { name: 'Tek-Çift', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'parity', skin: 'num', proto: true, pal: PAR_PAL },
   { name: 'Pencere', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'window', skin: 'num', proto: true, pal: NUM_PAL },
   { name: 'Ses', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 2, locks: 0, chain: true, mode: 'sound', proto: true, pal: ['#c8452d', '#e8b04a', '#2f8f83', '#6b3f8c', '#3f7d4e', '#2a3a8f'] },
+  { name: 'Takas', chapter: 5, style: 'kilim', grp: 2, rings: 4, n: 8, colors: 4, links: 0, locks: 0, mode: 'swap', proto: true, pal: ['#c8452d', '#e8b04a', '#2f7f86', '#f1e4c3', '#5b3a8a', '#d9702f'] },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -360,6 +366,17 @@ export function buildLevel(idx: number): Level {
   const locked = new Array<boolean>(k).fill(false);
   const groups: Group[] = [];
   const tips: string[] = [];
+  if (P.mode === 'swap') {
+    // rings do not turn: the board is scrambled by swaps, par = fewest swaps
+    for (let i = 0; i < k; i++) seqs.push(makeSeq(rng, n, P.colors, P.style));
+    const swapMaps = seqs.map(swapDistMap);
+    const swapStart = scrambleSwap(rng, seqs, swapMaps, [2, 3, 4, 5, 6][inP]);
+    return {
+      idx, pano, inP, k, n, pal: P.pal, seqs, sym: seqs.map(() => [0]), locked, groups,
+      tips: inP === 0 ? ['m_swap'] : [], start: new Array<number>(k).fill(0), par: swapCost(swapMaps, swapStart),
+      dist: new Uint8Array(1), mode: 'swap', swapStart, swapMaps,
+    };
+  }
   if (P.mode) {
     const m = buildModeBoard(P.mode, rng, k, n, P.colors);
     seqs = m.seqs;
