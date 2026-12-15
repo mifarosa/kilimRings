@@ -161,7 +161,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       checkWin();
       return;
     }
-    if (steps !== 0) {
+    // a drag that ends where it started (no turn, or whole turns) is not a move
+    if (((steps % L.n) + L.n) % L.n !== 0) {
       G.undo.push({ offs: G.offs.slice(), moves: G.moves, mask: G.mask });
       G.offs = applyMove(L, G.offs, ring, steps);
       G.moves++;

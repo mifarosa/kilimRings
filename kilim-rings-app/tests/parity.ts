@@ -80,7 +80,7 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
   assert.equal(startMask(K, K.start), 0, 'lockon: nothing starts locked');
 }
 assert.equal(starsFor(3, 3), 3);
-assert.equal(starsFor(4, 3), 2);
-assert.equal(starsFor(5, 3), 1);
+assert.equal(starsFor(5, 3), 2);
+assert.equal(starsFor(6, 3), 1);
 console.log(`OK: ${LEVEL_COUNT} levels (first ${PWA_LEVELS} identical to PWA), all solved by hints in par moves (${Date.now() - t0} ms)`);
 console.log('pars:', pars.join(' '));

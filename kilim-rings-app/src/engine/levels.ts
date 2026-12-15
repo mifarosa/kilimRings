@@ -509,9 +509,9 @@ export function hintFor(L: Level, offs: number[]): Hint | null {
   return best;
 }
 
-/** 3 stars if at or under par, 2 within one extra move, otherwise 1. */
+/** 3 stars if at or under par, 2 within two extra moves, otherwise 1. */
 export function starsFor(moves: number, par: number): 1 | 2 | 3 {
-  return moves <= par ? 3 : moves <= par + 1 ? 2 : 1;
+  return moves <= par ? 3 : moves <= par + 2 ? 2 : 1;
 }
 
 
