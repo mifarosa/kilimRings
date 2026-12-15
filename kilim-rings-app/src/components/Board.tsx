@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, PanResponder, View } from 'react-native';
-import Svg, { Circle, G, Line, Path, Rect } from 'react-native-svg';
-import { GAP, INNER, innerFor, OUTER, pt, ringRadii } from '../engine/geometry';
-import { conflicts, openPositions, uniformRays, type Level, type RingDyn } from '../engine/levels';
+import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import { GAP, INNER, innerFor, OUTER, pt, ringRadii, wedge } from '../engine/geometry';
+import { conflicts, isNumMode, openPositions, spokeOk, spokeVals, uniformRays, type Level, type RingDyn } from '../engine/levels';
 import { RingPaths } from './RingPaths';
 
 export interface BoardHandle {
@@ -31,12 +31,17 @@ interface Props {
   handleRef: React.MutableRefObject<BoardHandle | null>;
 }
 
-const VB = '-200 -200 400 400';
+/** Number modes need room outside the rings for the per-spoke badges, so their view box is wider. */
+const vbHalf = (L: Level) => (isNumMode(L.mode) ? 232 : 200);
+const NUM_TONES = ['#245a5f', '#6b4a26', '#2f3f73', '#5a2d44', '#3f5a2f', '#4a2f5a'];
+const BADGE_R = OUTER + 30;
 const DUR = 130;
 
 export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebrate, disabled, onTick, onLockedTap, onMove, handleRef }: Props) {
   const radii = useMemo(() => ringRadii(L.k), [L.k]);
   const stepDeg = 360 / L.n;
+  const H = vbHalf(L);
+  const VB = `${-H} ${-H} ${2 * H} ${2 * H}`;
   const rot = useRef<Animated.Value[]>([]);
   const rotNum = useRef<number[]>([]);
   if (rot.current.length !== L.k || (rot.current as any).__lvl !== L.idx) {
@@ -96,7 +101,7 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
   });
 
   const toBoard = (px: number, py: number, ox: number, oy: number) => {
-    const sc = 400 / live.current.size;
+    const sc = (2 * vbHalf(live.current.L)) / live.current.size;
     return { x: (px - ox - live.current.size / 2) * sc, y: (py - oy - live.current.size / 2) * sc };
   };
   const ringAt = (x: number, y: number) => {
@@ -238,7 +243,10 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
           }}
         >
           <Svg width={size} height={size} viewBox={VB}>
-            <RingPaths seq={seq} pal={L.pal} r1={radii[i][0]} r2={radii[i][1]} big={big} skin={L.skin} />
+            <RingPaths
+              seq={seq} pal={L.pal} r1={radii[i][0]} r2={radii[i][1]} big={big} skin={L.skin}
+              tone={isNumMode(L.mode) && L.mode !== 'sudoku' && L.mode !== 'parity' ? NUM_TONES[i % NUM_TONES.length] : undefined}
+            />
           </Svg>
         </Animated.View>
       ))}
@@ -297,15 +305,53 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
             const b = pt(OUTER + 6, stepDeg / 2);
             return <Line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#f3b94a" strokeWidth={3} strokeLinecap="round" />;
           })()}
+          {L.covers?.map(([r, p]) => {
+            const m = pt((radii[r][0] + radii[r][1]) / 2, (p + 0.5) * stepDeg);
+            return (
+              <G key={`cv${r}-${p}`}>
+                <Path d={wedge(radii[r][0] - 1, radii[r][1] + 1, p * stepDeg, (p + 1) * stepDeg)} fill="#0c0910" stroke="#3a2c52" strokeWidth={1.5} />
+                <SvgText x={m[0]} y={m[1] + 6} fontSize={17} fill="#6b5a85" textAnchor="middle" fontWeight="bold">?</SvgText>
+              </G>
+            );
+          })}
+          {isNumMode(L.mode) && (() => {
+            const ok = spokeOk(L, offs);
+            return ok.map((good, p) => {
+              const [x, y] = pt(BADGE_R, (p + 0.5) * stepDeg);
+              const sum = spokeVals(L, offs, p).reduce((a, b) => a + b, 0);
+              let label: string;
+              let fill = good ? '#2e8b57' : '#a8323e';
+              if (L.mode === 'sudoku' || L.mode === 'parity') label = good ? '✓' : '✗';
+              else if (L.mode === 'safe') {
+                // show the lock's number; colour says over (red) or under (grey)
+                label = String(L.targets![p]);
+                if (!good && sum < L.targets![p]) fill = '#4a3d63';
+              } else label = String(sum);
+              return (
+                <G key={`bd${p}`}>
+                  <Circle cx={x} cy={y} r={19} fill={fill} stroke="#140f19" strokeWidth={2} />
+                  <SvgText x={x} y={y + 7} fontSize={label.length > 1 ? 18 : 20} fontWeight="bold" fill="#ffffff" textAnchor="middle">{label}</SvgText>
+                </G>
+              );
+            });
+          })()}
           {L.mode === 'path' && <Circle r={OUTER + 8} fill="none" stroke="#f3b94a" strokeWidth={2} strokeDasharray="2 8" opacity={0.8} />}
           {hub}
+          {isNumMode(L.mode) && (
+            <G>
+              <Circle r={innerFor(L.k) - 4} fill="#2a2033" stroke="#f3b94a" strokeWidth={3} />
+              <SvgText x={0} y={12} fontSize={34} fontWeight="bold" fill="#f3b94a" textAnchor="middle">
+                {L.mode === 'sum' || L.mode === 'window' ? String(L.targets![0]) : L.mode === 'balance' ? '⚖' : L.mode === 'safe' ? '🔒' : L.mode === 'sudoku' ? '1-4' : '±'}
+              </SvgText>
+            </G>
+          )}
           {L.mode === 'path' && !celebrate && (
             <G>
               <Circle r={innerFor(L.k) * 0.55} fill="#f4f4fa" stroke="#8a8aa8" strokeWidth={2} />
               <Circle cx={-innerFor(L.k) * 0.18} cy={-innerFor(L.k) * 0.18} r={innerFor(L.k) * 0.14} fill="#ffffff" />
             </G>
           )}
-          <Path d="M-10 -199L10 -199L0 -184Z" fill="#f3b94a" transform={`rotate(${L.mode === 'sound' ? stepDeg / 2 : 0})`} />
+          <Path d={`M-10 ${-H + 1}L10 ${-H + 1}L0 ${-H + 16}Z`} fill="#f3b94a" transform={`rotate(${L.mode === 'sound' ? stepDeg / 2 : 0})`} />
         </Svg>
       </View>
       {/* "this ring is in place" outlines */}

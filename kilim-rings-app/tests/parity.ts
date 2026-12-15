@@ -24,6 +24,15 @@ function checkMode(a: ReturnType<typeof buildLevel>, offs: number[], i: number) 
   if (a.mode === 'mirror') for (let r = 0; r < a.k; r++) for (const p of positions) assert.equal(at(r, p), at(r, a.n - 1 - p), `mirror L${i}`);
   if (a.mode === 'sound') for (let r = 0; r < a.k; r++) assert.equal(at(r, 0), a.melody![r], `melody L${i}`);
   if (a.mode === 'memory') for (let r = 0; r < a.k; r++) assert.ok(a.sym[r].includes(md(offs[r], a.n)), `memory L${i}`);
+  // number modes, restated from scratch
+  const spoke = (p: number) => a.seqs.map((_, r) => at(r, p));
+  const sum = (p: number) => spoke(p).reduce((x, y) => x + y, 0);
+  if (a.mode === 'sum' || a.mode === 'window') for (const p of positions) assert.equal(sum(p), a.targets![0], `sum L${i}`);
+  if (a.mode === 'safe') for (const p of positions) assert.equal(sum(p), a.targets![p], `safe L${i}`);
+  if (a.mode === 'balance') for (const p of positions) assert.equal(sum(p), sum((p + a.n / 2) % a.n), `balance L${i}`);
+  if (a.mode === 'sudoku') for (const p of positions) assert.deepEqual(spoke(p).slice().sort(), [1, 2, 3, 4], `sudoku L${i}`);
+  if (a.mode === 'parity') for (const p of positions) spoke(p).forEach((v, r, s) => r && assert.notEqual(v % 2, s[r - 1] % 2, `parity L${i}`));
+  if (a.mode === 'window') assert.ok(a.covers && a.covers.length > 0, `covers L${i}`);
   // a freshly built level is never solved at the start
   assert.ok(!isSolved(a, a.start), `start not solved L${i}`);
 }

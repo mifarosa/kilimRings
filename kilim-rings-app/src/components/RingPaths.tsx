@@ -1,5 +1,5 @@
 import React from 'react';
-import { G, Path } from 'react-native-svg';
+import { G, Path, Text as SvgText } from 'react-native-svg';
 import { lum, pt, SHAPES, wedge } from '../engine/geometry';
 import type { Skin } from '../engine/levels';
 
@@ -10,6 +10,8 @@ interface Props {
   r2: number;
   big?: boolean;
   skin?: Skin;
+  /** number skin: one tint for the whole ring (otherwise every digit has its own colour) */
+  tone?: string;
 }
 
 const ZEBRA_LIGHT = '#f4f1e6';
@@ -66,7 +68,7 @@ function dotsWedge(j: number, idx: number, r1: number, r2: number, a0: number, a
 }
 
 /** Wedges + motifs of one ring, drawn unrotated in board coordinates. */
-export const RingPaths = React.memo(function RingPaths({ seq, pal, r1, r2, big, skin }: Props) {
+export const RingPaths = React.memo(function RingPaths({ seq, pal, r1, r2, big, skin, tone }: Props) {
   const n = seq.length;
   const step = 360 / n;
   const mid = (r1 + r2) / 2;
@@ -81,6 +83,28 @@ export const RingPaths = React.memo(function RingPaths({ seq, pal, r1, r2, big, 
         seq[j] === 0
           ? <Path key={`g${j}`} d={wedge(r1, r2, a0, a1)} fill="#0b0716" stroke="#3a2c52" strokeWidth={1.5} strokeDasharray="3 3" />
           : <Path key={`w${j}`} d={wedge(r1, r2, a0, a1)} fill={col} stroke="#241a3d" strokeWidth={2} />,
+      );
+      continue;
+    }
+    if (skin === 'num') {
+      // digit stands upright at the top and turns with its ring
+      const am = (a0 + a1) / 2;
+      const m = pt(mid, am);
+      const fs = Math.min(26, (r2 - r1) * (big ? 0.8 : 0.68));
+      out.push(
+        <Path key={`w${j}`} d={wedge(r1, r2, a0, a1)} fill={tone ?? col} stroke="#241a3d" strokeWidth={2} />,
+        <SvgText
+          key={`t${j}`}
+          x={0}
+          y={fs * 0.36}
+          fontSize={fs}
+          fontWeight="bold"
+          fill="#fff8ea"
+          textAnchor="middle"
+          transform={`translate(${m[0].toFixed(2)} ${m[1].toFixed(2)}) rotate(${am.toFixed(1)})`}
+        >
+          {String(seq[j])}
+        </SvgText>,
       );
       continue;
     }
