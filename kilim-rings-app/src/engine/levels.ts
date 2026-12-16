@@ -3,18 +3,29 @@
  * Ported 1:1 from the PWA so level data, pars and hints are identical.
  */
 
+import { scrambleSwap, swapCost, swapDistMap } from './swap';
+
 export type Style = 'kilim' | 'cini' | 'ramp' | 'mosaic';
 /** Extra rule of a panel: 'once' = each ring may be turned one time; 'lockon' = a ring that settles locks. */
 export type Rule = 'once' | 'lockon';
 /** How the wedges are drawn (default: colour + motif). */
-export type Skin = 'zebra' | 'dots' | 'path';
+export type Skin = 'zebra' | 'dots' | 'path' | 'num';
 /**
  * Game modes (besides the classic 'match' with a target pattern):
  * path: open a corridor for the ball; neighbor: no equal colours across neighbouring rings;
  * ray: every spoke one colour; mirror: every ring left-right symmetric; memory: match, target only flashes;
  * sound: find the colours whose notes make the melody.
  */
-export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound';
+export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound' | 'swap' | NumMode;
+/**
+ * Number modes: every wedge holds a digit (1-5), checked per spoke (centre to rim).
+ * sum: every spoke adds up to the same number; safe: every spoke has its own target;
+ * balance: a spoke adds up to the same as the opposite one; sudoku: no digit twice in a spoke;
+ * parity: odd and even digits alternate along a spoke; window: like sum, but some wedges are covered.
+ */
+export type NumMode = 'sum' | 'safe' | 'balance' | 'sudoku' | 'parity' | 'window';
+export const NUM_MODES: Mode[] = ['sum', 'safe', 'balance', 'sudoku', 'parity', 'window'];
+export const isNumMode = (m?: Mode): m is NumMode => !!m && NUM_MODES.includes(m);
 
 export interface Pano {
   name: string;
@@ -63,12 +74,22 @@ export interface Level {
   goalSet?: Uint8Array;
   /** sound mode: target colour per ring, read at the reader line */
   melody?: number[];
+  /** number modes: target sum per board position (sum, safe, window) */
+  targets?: number[];
+  /** window mode: fixed covers [ring, position] that hide what passes under them */
+  covers?: [number, number][];
+  /** swap mode: the scrambled board (seqs is the target) and the fewest-swaps table per ring */
+  swapStart?: number[][];
+  swapMaps?: Map<string, number>[];
 }
 
 export const PER_PANO = 5;
 
 const CINI = ['#1f4e9c', '#f4f1e6', '#27a3b8', '#c8452d', '#e8b04a', '#2b6f4e'];
 const EBRU = ['#2a3a8f', '#59b3c9', '#f2d16b', '#e0793b', '#a8325a', '#4c9a6a'];
+/** number modes: index = digit (0 unused); sudoku colours each digit, the sum family tints by ring instead */
+const NUM_PAL = ['#1a1420', '#8f3348', '#2c5a92', '#a07a1d', '#2f7a5f', '#6b4596'];
+const PAR_PAL = ['#1a1420', '#8a3555', '#2c5f85', '#8a3555', '#2c5f85', '#8a3555'];
 const MOZAIK = ['#b3382c', '#f0c14b', '#2f7f86', '#efe4c8', '#6b3f8c', '#3f7d4e'];
 
 export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar'];
@@ -112,7 +133,14 @@ export const PANOS: Pano[] = [
   { name: 'Işın', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'ray', proto: true, pal: EBRU },
   { name: 'Ayna', chapter: 5, style: 'kilim', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'mirror', proto: true, pal: CINI },
   { name: 'Hafıza', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'memory', proto: true, pal: MOZAIK },
+  { name: 'Toplam', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'sum', skin: 'num', proto: true, pal: NUM_PAL },
+  { name: 'Kasa Şifresi', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'safe', skin: 'num', proto: true, pal: NUM_PAL },
+  { name: 'Terazi', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'balance', skin: 'num', proto: true, pal: NUM_PAL },
+  { name: 'Halka Sudoku', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, mode: 'sudoku', skin: 'num', proto: true, pal: NUM_PAL },
+  { name: 'Tek-Çift', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'parity', skin: 'num', proto: true, pal: PAR_PAL },
+  { name: 'Pencere', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'window', skin: 'num', proto: true, pal: NUM_PAL },
   { name: 'Ses', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 2, locks: 0, chain: true, mode: 'sound', proto: true, pal: ['#c8452d', '#e8b04a', '#2f8f83', '#6b3f8c', '#3f7d4e', '#2a3a8f'] },
+  { name: 'Takas', chapter: 5, style: 'kilim', grp: 2, rings: 4, n: 8, colors: 4, links: 0, locks: 0, mode: 'swap', proto: true, pal: ['#c8452d', '#e8b04a', '#2f7f86', '#f1e4c3', '#5b3a8a', '#d9702f'] },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -333,15 +361,30 @@ export function buildLevel(idx: number): Level {
   let sym: number[][] = [];
   let goalSet: Uint8Array | undefined;
   let melody: number[] | undefined;
+  let targets: number[] | undefined;
+  let covers: [number, number][] | undefined;
   const locked = new Array<boolean>(k).fill(false);
   const groups: Group[] = [];
   const tips: string[] = [];
+  if (P.mode === 'swap') {
+    // rings do not turn: the board is scrambled by swaps, par = fewest swaps
+    for (let i = 0; i < k; i++) seqs.push(makeSeq(rng, n, P.colors, P.style));
+    const swapMaps = seqs.map(swapDistMap);
+    const swapStart = scrambleSwap(rng, seqs, swapMaps, [2, 3, 4, 5, 6][inP]);
+    return {
+      idx, pano, inP, k, n, pal: P.pal, seqs, sym: seqs.map(() => [0]), locked, groups,
+      tips: inP === 0 ? ['m_swap'] : [], start: new Array<number>(k).fill(0), par: swapCost(swapMaps, swapStart),
+      dist: new Uint8Array(1), mode: 'swap', swapStart, swapMaps,
+    };
+  }
   if (P.mode) {
     const m = buildModeBoard(P.mode, rng, k, n, P.colors);
     seqs = m.seqs;
     sym = m.sym;
     goalSet = m.goalSet;
     melody = m.melody;
+    targets = m.targets;
+    covers = m.covers;
   } else {
     for (let i = 0; i < k; i++) {
       seqs.push(makeSeq(rng, n, P.colors, P.style));
@@ -484,7 +527,7 @@ export function buildLevel(idx: number): Level {
     best[free[0]] = 1;
   }
   const par = dist[encode({ k, n }, best)];
-  return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: best, par, dist, skin: P.skin, mode: P.mode, goalSet, melody };
+  return { idx, pano, inP, k, n, pal: P.pal, seqs, sym, locked, groups, tips, start: best, par, dist, skin: P.skin, mode: P.mode, goalSet, melody, targets, covers };
 }
 
 export interface Hint {
@@ -509,9 +552,9 @@ export function hintFor(L: Level, offs: number[]): Hint | null {
   return best;
 }
 
-/** 3 stars if at or under par, 2 within one extra move, otherwise 1. */
+/** 3 stars if at or under par, 2 within two extra moves, otherwise 1. */
 export function starsFor(moves: number, par: number): 1 | 2 | 3 {
-  return moves <= par ? 3 : moves <= par + 1 ? 2 : 1;
+  return moves <= par ? 3 : moves <= par + 2 ? 2 : 1;
 }
 
 
@@ -665,6 +708,81 @@ export function mirrorSet(seq: number[]): number[] {
   return out;
 }
 
+/** Number modes: the digits of one spoke, outer ring first. */
+export const spokeVals = (L: Pick<Level, 'seqs' | 'n'>, offs: number[], p: number) => L.seqs.map((_, r) => colorAt(L, r, p, offs[r]));
+const sumOf = (a: number[]) => a.reduce((x, y) => x + y, 0);
+
+/** Number modes: is spoke p fine? (balance compares a spoke with the opposite one) */
+export function spokeOk(L: Pick<Level, 'seqs' | 'n' | 'k' | 'mode' | 'targets'>, offs: number[]): boolean[] {
+  const out: boolean[] = [];
+  for (let p = 0; p < L.n; p++) {
+    const v = spokeVals(L, offs, p);
+    switch (L.mode) {
+      case 'sum':
+      case 'safe':
+      case 'window':
+        out.push(sumOf(v) === L.targets![p]);
+        break;
+      case 'balance':
+        out.push(sumOf(v) === sumOf(spokeVals(L, offs, mod(p + L.n / 2, L.n))));
+        break;
+      case 'sudoku':
+        out.push(new Set(v).size === v.length);
+        break;
+      case 'parity':
+        out.push(v.every((x, r) => r === 0 || x % 2 !== v[r - 1] % 2));
+        break;
+      default:
+        out.push(true);
+    }
+  }
+  return out;
+}
+
+/** Number modes: a solved board, built spoke by spoke (grid[ring][position]). */
+function numGrid(mode: NumMode, rng: () => number, k: number, n: number): { grid: number[][]; targets?: number[] } {
+  const d = (lo: number, hi: number) => lo + Math.floor(rng() * (hi - lo + 1));
+  const shuffle = (a: number[]) => {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  const spokes: number[][] = [];
+  let targets: number[] | undefined;
+  if (mode === 'sum' || mode === 'window') {
+    const T = d(2 * k, 3 * k); // 8..12 for 4 rings
+    for (let p = 0; p < n; p++) {
+      for (;;) {
+        const a = Array.from({ length: k - 1 }, () => d(1, 5));
+        const last = T - sumOf(a);
+        if (last >= 1 && last <= 5) {
+          spokes.push(shuffle([...a, last]));
+          break;
+        }
+      }
+    }
+    targets = new Array(n).fill(T);
+  } else if (mode === 'safe') {
+    for (let p = 0; p < n; p++) spokes.push(Array.from({ length: k }, () => d(1, 5)));
+    targets = spokes.map(sumOf);
+  } else if (mode === 'balance') {
+    for (let p = 0; p < n / 2; p++) spokes.push(Array.from({ length: k }, () => d(1, 5)));
+    for (let p = 0; p < n / 2; p++) spokes.push(shuffle(spokes[p].slice()));
+  } else if (mode === 'sudoku') {
+    for (let p = 0; p < n; p++) spokes.push(shuffle(Array.from({ length: k }, (_, i) => i + 1)));
+  } else {
+    // parity: odd/even alternate along the spoke, starting with either
+    for (let p = 0; p < n; p++) {
+      const odd = rng() < 0.5;
+      spokes.push(Array.from({ length: k }, (_, r) => ((r % 2 === 0) === odd ? [1, 3, 5][d(0, 2)] : [2, 4][d(0, 1)])));
+    }
+  }
+  const grid = Array.from({ length: k }, (_, r) => spokes.map((sp) => sp[r]));
+  return { grid, targets };
+}
+
 function goalSetOf(L: Cells, test: (offs: number[]) => boolean): { set: Uint8Array; count: number } {
   const size = Math.pow(L.n, L.k);
   const set = new Uint8Array(size);
@@ -682,6 +800,23 @@ function goalSetOf(L: Cells, test: (offs: number[]) => boolean): { set: Uint8Arr
 
 function buildModeBoard(mode: Mode, rng: () => number, k: number, n: number, colors: number) {
   const all = Array.from({ length: n }, (_, o) => o);
+  if (isNumMode(mode)) {
+    const space = Math.pow(n, k);
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { grid: seqs, targets } = numGrid(mode, rng, k, n);
+      // a ring that looks the same after a turn would make the goal ambiguous for no reason
+      if (seqs.some((q) => symSet(q).length > 1)) continue;
+      const L = { seqs, k, n, mode, targets };
+      const { set, count } = goalSetOf(L, (o) => spokeOk(L, o).every(Boolean));
+      // few solutions: the rule is the target, not luck
+      if (count < 1 || count > space * 0.02) continue;
+      // window: the ring next to the hub is covered on every other wedge
+      const covers: [number, number][] | undefined = mode === 'window'
+        ? all.filter((p) => p % 2 === 1).map((p) => [k - 2, p] as [number, number])
+        : undefined;
+      return { seqs, sym: seqs.map(() => all), goalSet: set, melody: undefined as number[] | undefined, targets, covers };
+    }
+  }
   for (let attempt = 0; attempt < 80; attempt++) {
     let seqs: number[][] = [];
     let sym: number[][] = [];
@@ -712,7 +847,7 @@ function buildModeBoard(mode: Mode, rng: () => number, k: number, n: number, col
       const hi = mode === 'ray' ? space : mode === 'path' ? space * 0.05 : space * 0.1;
       if (count < (mode === 'ray' ? n : 3) || count > hi) continue;
       sym = seqs.map(() => all);
-      return { seqs, sym, goalSet: set, melody };
+      return { seqs, sym, goalSet: set, melody, targets: undefined, covers: undefined };
     }
     if (mode === 'mirror') sym = seqs.map(mirrorSet);
     else if (mode === 'sound') {
@@ -722,9 +857,12 @@ function buildModeBoard(mode: Mode, rng: () => number, k: number, n: number, col
       sym = seqs.map((q, i) => all.filter((o) => q[mod(-o, n)] === melody![i]));
     } else sym = seqs.map(symSet);
     if (sym.some((x) => x.length === 0 || x.length === n)) continue;
-    return { seqs, sym, goalSet: undefined, melody };
+    return { seqs, sym, goalSet: undefined, melody, targets: undefined, covers: undefined };
   }
   // never expected: a plain, solvable board
   const seqs = Array.from({ length: k }, () => makeSeq(rng, n, colors, 'mosaic'));
-  return { seqs, sym: seqs.map(symSet), goalSet: undefined as Uint8Array | undefined, melody: undefined as number[] | undefined };
+  return {
+    seqs, sym: seqs.map(symSet), goalSet: undefined as Uint8Array | undefined, melody: undefined as number[] | undefined,
+    targets: undefined as number[] | undefined, covers: undefined as [number, number][] | undefined,
+  };
 }

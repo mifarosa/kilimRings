@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
+import { applySwap, hintSwap, swapSolved } from '../src/engine/swap';
 import { buildLevel, hintFor, hintRule, applyMove, isSolved, LEVEL_COUNT, PER_PANO, ruleMove, startMask, starsFor } from '../src/engine/levels';
 
 const src = fs.readFileSync(process.argv[2], 'utf8').split('\n');
@@ -24,6 +25,15 @@ function checkMode(a: ReturnType<typeof buildLevel>, offs: number[], i: number) 
   if (a.mode === 'mirror') for (let r = 0; r < a.k; r++) for (const p of positions) assert.equal(at(r, p), at(r, a.n - 1 - p), `mirror L${i}`);
   if (a.mode === 'sound') for (let r = 0; r < a.k; r++) assert.equal(at(r, 0), a.melody![r], `melody L${i}`);
   if (a.mode === 'memory') for (let r = 0; r < a.k; r++) assert.ok(a.sym[r].includes(md(offs[r], a.n)), `memory L${i}`);
+  // number modes, restated from scratch
+  const spoke = (p: number) => a.seqs.map((_, r) => at(r, p));
+  const sum = (p: number) => spoke(p).reduce((x, y) => x + y, 0);
+  if (a.mode === 'sum' || a.mode === 'window') for (const p of positions) assert.equal(sum(p), a.targets![0], `sum L${i}`);
+  if (a.mode === 'safe') for (const p of positions) assert.equal(sum(p), a.targets![p], `safe L${i}`);
+  if (a.mode === 'balance') for (const p of positions) assert.equal(sum(p), sum((p + a.n / 2) % a.n), `balance L${i}`);
+  if (a.mode === 'sudoku') for (const p of positions) assert.deepEqual(spoke(p).slice().sort(), [1, 2, 3, 4], `sudoku L${i}`);
+  if (a.mode === 'parity') for (const p of positions) spoke(p).forEach((v, r, s) => r && assert.notEqual(v % 2, s[r - 1] % 2, `parity L${i}`));
+  if (a.mode === 'window') assert.ok(a.covers && a.covers.length > 0, `covers L${i}`);
   // a freshly built level is never solved at the start
   assert.ok(!isSolved(a, a.start), `start not solved L${i}`);
 }
@@ -46,6 +56,24 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
     assert.deepEqual(Array.from(a.dist), Array.from(b.dist), `dist L${i}`);
   }
   assert.ok(a.par >= 1 && a.par < 255, `par range L${i}`);
+  if (a.mode === 'swap') {
+    // swap mode: follow swap hints from the scrambled board; must reach the target in exactly `par` swaps
+    let cells = a.swapStart!.map((r) => r.slice());
+    assert.ok(!swapSolved(a.seqs, cells), `swap start not solved L${i}`);
+    let n = 0;
+    while (!swapSolved(a.seqs, cells)) {
+      const h = hintSwap(a.swapMaps!, cells);
+      assert.ok(h, `swap hint L${i}`);
+      assert.notEqual(cells[h!.ring][h!.a], cells[h!.ring][h!.b], `swap changes colours L${i}`);
+      cells = applySwap(cells, h!.ring, h!.a, h!.b);
+      assert.ok(++n <= 20, `swap loop L${i}`);
+    }
+    assert.equal(n, a.par, `swap hint path = par L${i}`);
+    // every wedge stays in its ring: the multiset of colours per ring never changes
+    a.seqs.forEach((row, r) => assert.deepEqual(a.swapStart![r].slice().sort(), row.slice().sort(), `swap colours L${i}`));
+    pars.push(a.par);
+    continue;
+  }
   // follow hints to the end: must solve in exactly `par` moves
   let offs = a.start.slice();
   let mask = startMask(a, offs);
@@ -80,7 +108,7 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
   assert.equal(startMask(K, K.start), 0, 'lockon: nothing starts locked');
 }
 assert.equal(starsFor(3, 3), 3);
-assert.equal(starsFor(4, 3), 2);
-assert.equal(starsFor(5, 3), 1);
+assert.equal(starsFor(5, 3), 2);
+assert.equal(starsFor(6, 3), 1);
 console.log(`OK: ${LEVEL_COUNT} levels (first ${PWA_LEVELS} identical to PWA), all solved by hints in par moves (${Date.now() - t0} ms)`);
 console.log('pars:', pars.join(' '));
