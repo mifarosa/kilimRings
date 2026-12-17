@@ -20,11 +20,10 @@ export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound' |
 /**
  * Number modes: every wedge holds a digit (1-5), checked per spoke (centre to rim).
  * sum: every spoke adds up to the same number; safe: every spoke has its own target;
- * balance: a spoke adds up to the same as the opposite one; sudoku: no digit twice in a spoke;
- * parity: odd and even digits alternate along a spoke; window: like sum, but some wedges are covered.
+ * sudoku: no digit twice in a spoke; window: like sum, but some wedges are covered.
  */
-export type NumMode = 'sum' | 'safe' | 'balance' | 'sudoku' | 'parity' | 'window';
-export const NUM_MODES: Mode[] = ['sum', 'safe', 'balance', 'sudoku', 'parity', 'window'];
+export type NumMode = 'sum' | 'safe' | 'sudoku' | 'window';
+export const NUM_MODES: Mode[] = ['sum', 'safe', 'sudoku', 'window'];
 export const isNumMode = (m?: Mode): m is NumMode => !!m && NUM_MODES.includes(m);
 
 export interface Pano {
@@ -89,7 +88,6 @@ const CINI = ['#1f4e9c', '#f4f1e6', '#27a3b8', '#c8452d', '#e8b04a', '#2b6f4e'];
 const EBRU = ['#2a3a8f', '#59b3c9', '#f2d16b', '#e0793b', '#a8325a', '#4c9a6a'];
 /** number modes: index = digit (0 unused); sudoku colours each digit, the sum family tints by ring instead */
 const NUM_PAL = ['#1a1420', '#8f3348', '#2c5a92', '#a07a1d', '#2f7a5f', '#6b4596'];
-const PAR_PAL = ['#1a1420', '#8a3555', '#2c5f85', '#8a3555', '#2c5f85', '#8a3555'];
 const MOZAIK = ['#b3382c', '#f0c14b', '#2f7f86', '#efe4c8', '#6b3f8c', '#3f7d4e'];
 
 export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar'];
@@ -135,9 +133,7 @@ export const PANOS: Pano[] = [
   { name: 'Hafıza', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'memory', proto: true, pal: MOZAIK },
   { name: 'Toplam', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'sum', skin: 'num', proto: true, pal: NUM_PAL },
   { name: 'Kasa Şifresi', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'safe', skin: 'num', proto: true, pal: NUM_PAL },
-  { name: 'Terazi', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'balance', skin: 'num', proto: true, pal: NUM_PAL },
   { name: 'Halka Sudoku', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 2, locks: 0, chain: true, mode: 'sudoku', skin: 'num', proto: true, pal: NUM_PAL },
-  { name: 'Tek-Çift', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'parity', skin: 'num', proto: true, pal: PAR_PAL },
   { name: 'Pencere', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'window', skin: 'num', proto: true, pal: NUM_PAL },
   { name: 'Ses', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 2, locks: 0, chain: true, mode: 'sound', proto: true, pal: ['#c8452d', '#e8b04a', '#2f8f83', '#6b3f8c', '#3f7d4e', '#2a3a8f'] },
   { name: 'Takas', chapter: 5, style: 'kilim', grp: 2, rings: 4, n: 8, colors: 4, links: 0, locks: 0, mode: 'swap', proto: true, pal: ['#c8452d', '#e8b04a', '#2f7f86', '#f1e4c3', '#5b3a8a', '#d9702f'] },
@@ -712,7 +708,7 @@ export function mirrorSet(seq: number[]): number[] {
 export const spokeVals = (L: Pick<Level, 'seqs' | 'n'>, offs: number[], p: number) => L.seqs.map((_, r) => colorAt(L, r, p, offs[r]));
 const sumOf = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
-/** Number modes: is spoke p fine? (balance compares a spoke with the opposite one) */
+/** Number modes: is spoke p fine? */
 export function spokeOk(L: Pick<Level, 'seqs' | 'n' | 'k' | 'mode' | 'targets'>, offs: number[]): boolean[] {
   const out: boolean[] = [];
   for (let p = 0; p < L.n; p++) {
@@ -723,14 +719,8 @@ export function spokeOk(L: Pick<Level, 'seqs' | 'n' | 'k' | 'mode' | 'targets'>,
       case 'window':
         out.push(sumOf(v) === L.targets![p]);
         break;
-      case 'balance':
-        out.push(sumOf(v) === sumOf(spokeVals(L, offs, mod(p + L.n / 2, L.n))));
-        break;
       case 'sudoku':
         out.push(new Set(v).size === v.length);
-        break;
-      case 'parity':
-        out.push(v.every((x, r) => r === 0 || x % 2 !== v[r - 1] % 2));
         break;
       default:
         out.push(true);
@@ -767,17 +757,8 @@ function numGrid(mode: NumMode, rng: () => number, k: number, n: number): { grid
   } else if (mode === 'safe') {
     for (let p = 0; p < n; p++) spokes.push(Array.from({ length: k }, () => d(1, 5)));
     targets = spokes.map(sumOf);
-  } else if (mode === 'balance') {
-    for (let p = 0; p < n / 2; p++) spokes.push(Array.from({ length: k }, () => d(1, 5)));
-    for (let p = 0; p < n / 2; p++) spokes.push(shuffle(spokes[p].slice()));
-  } else if (mode === 'sudoku') {
-    for (let p = 0; p < n; p++) spokes.push(shuffle(Array.from({ length: k }, (_, i) => i + 1)));
   } else {
-    // parity: odd/even alternate along the spoke, starting with either
-    for (let p = 0; p < n; p++) {
-      const odd = rng() < 0.5;
-      spokes.push(Array.from({ length: k }, (_, r) => ((r % 2 === 0) === odd ? [1, 3, 5][d(0, 2)] : [2, 4][d(0, 1)])));
-    }
+    for (let p = 0; p < n; p++) spokes.push(shuffle(Array.from({ length: k }, (_, i) => i + 1)));
   }
   const grid = Array.from({ length: k }, (_, r) => spokes.map((sp) => sp[r]));
   return { grid, targets };

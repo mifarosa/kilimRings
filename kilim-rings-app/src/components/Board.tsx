@@ -245,7 +245,7 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
           <Svg width={size} height={size} viewBox={VB}>
             <RingPaths
               seq={seq} pal={L.pal} r1={radii[i][0]} r2={radii[i][1]} big={big} skin={L.skin}
-              tone={isNumMode(L.mode) && L.mode !== 'sudoku' && L.mode !== 'parity' ? NUM_TONES[i % NUM_TONES.length] : undefined}
+              tone={isNumMode(L.mode) && L.mode !== 'sudoku' ? NUM_TONES[i % NUM_TONES.length] : undefined}
             />
           </Svg>
         </Animated.View>
@@ -321,7 +321,7 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
               const sum = spokeVals(L, offs, p).reduce((a, b) => a + b, 0);
               let label: string;
               let fill = good ? '#2e8b57' : '#a8323e';
-              if (L.mode === 'sudoku' || L.mode === 'parity') label = good ? '✓' : '✗';
+              if (L.mode === 'sudoku') label = good ? '✓' : '✗';
               else if (L.mode === 'safe') {
                 // show the lock's number; colour says over (red) or under (grey)
                 label = String(L.targets![p]);
@@ -341,7 +341,7 @@ export function Board({ level: L, size, big, offs, assist, dyn, hintRing, celebr
             <G>
               <Circle r={innerFor(L.k) - 4} fill="#2a2033" stroke="#f3b94a" strokeWidth={3} />
               <SvgText x={0} y={12} fontSize={34} fontWeight="bold" fill="#f3b94a" textAnchor="middle">
-                {L.mode === 'sum' || L.mode === 'window' ? String(L.targets![0]) : L.mode === 'balance' ? '⚖' : L.mode === 'safe' ? '🔒' : L.mode === 'sudoku' ? '1-4' : '±'}
+                {L.mode === 'sum' || L.mode === 'window' ? String(L.targets![0]) : L.mode === 'safe' ? '🔒' : '1-4'}
               </SvgText>
             </G>
           )}

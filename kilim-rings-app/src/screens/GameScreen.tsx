@@ -185,10 +185,34 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     checkWin();
   };
 
-  // swap mode: first tap selects, a second tap on the same ring swaps, a tap elsewhere re-selects
-  const onSwapTap = (c: Cell) => {
+  // swap mode: trade two wedges of one ring; wedges that land on their target colour flash
+  const [fixed, setFixed] = useState<Cell[]>([]);
+  const doSwap = (ring: number, a: number, b: number) => {
     const G = g.current;
-    if (G.done) return;
+    if (G.cells[ring][a] === G.cells[ring][b]) {
+      // same colour: swapping changes nothing, so it is not a move
+      haptic.tick(opt.haptic);
+      return;
+    }
+    setHintCells([]);
+    G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
+    G.cells = applySwap(G.cells, ring, a, b);
+    G.moves++;
+    const now = ([a, b] as number[]).filter((j) => G.cells[ring][j] === L.seqs[ring][j]).map((j) => [ring, j] as Cell);
+    setFixed(now);
+    if (now.length) {
+      playSfx('snap', opt.sound);
+      haptic.snap(opt.haptic);
+    } else {
+      playSfx('tick', opt.sound);
+      haptic.tick(opt.haptic);
+    }
+    sync();
+    checkWin();
+  };
+  // tap a wedge, then another wedge of the same ring; a tap on another ring picks that wedge instead
+  const onSwapTap = (c: Cell) => {
+    if (g.current.done) return;
     if (!sel || sel[0] !== c[0]) {
       setSel(c);
       playSfx('tick', opt.sound);
@@ -196,20 +220,18 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       return;
     }
     setSel(null);
-    if (sel[1] === c[1]) return; // tapped the same wedge again: deselect
-    if (G.cells[c[0]][c[1]] === G.cells[sel[0]][sel[1]]) {
-      // same colour: swapping changes nothing, so it is not a move
-      haptic.tick(opt.haptic);
+    if (sel[1] !== c[1]) doSwap(c[0], sel[1], c[1]);
+  };
+  const onSwapDrop = (from: Cell, to: Cell) => {
+    setSel(null);
+    if (g.current.done) return;
+    if (from[0] !== to[0]) {
+      playSfx('bad', opt.sound);
+      haptic.warn(opt.haptic);
+      toast(t('swapRing'), 1600);
       return;
     }
-    setHintCells([]);
-    G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
-    G.cells = applySwap(G.cells, c[0], sel[1], c[1]);
-    G.moves++;
-    playSfx('snap', opt.sound);
-    haptic.snap(opt.haptic);
-    sync();
-    checkWin();
+    doSwap(from[0], from[1], to[1]);
   };
 
   const onTick = () => {
@@ -281,6 +303,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     G.offs = L.start.slice();
     G.cells = swapStart();
     setSel(null);
+    setFixed([]);
     setHintCells([]);
     G.moves = 0;
     G.mask = startMask(L, L.start);
@@ -366,9 +389,12 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
             cells={cells}
             sel={sel}
             hint={hintCells}
+            fixed={fixed}
+            ghost={L.inP < 3}
             celebrate={done}
             disabled={done}
             onTap={onSwapTap}
+            onDrop={onSwapDrop}
           />
         )}
         {boardSize > 0 && L.mode !== 'swap' && (
