@@ -4,6 +4,7 @@
  */
 
 import { scrambleSwap, swapCost, swapDistMap } from './swap';
+import { makeFloodBoard, solveFlood } from './flood';
 
 export type Style = 'kilim' | 'cini' | 'ramp' | 'mosaic';
 /** Extra rule of a panel: 'once' = each ring may be turned one time; 'lockon' = a ring that settles locks. */
@@ -16,7 +17,7 @@ export type Skin = 'zebra' | 'dots' | 'path' | 'num';
  * ray: every spoke one colour; mirror: every ring left-right symmetric; memory: match, target only flashes;
  * sound: find the colours whose notes make the melody.
  */
-export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound' | 'swap' | NumMode;
+export type Mode = 'path' | 'neighbor' | 'ray' | 'mirror' | 'memory' | 'sound' | 'swap' | 'flood' | NumMode;
 /**
  * Number modes: every wedge holds a digit (1-5), checked per spoke (centre to rim).
  * sum: every spoke adds up to the same number; safe: every spoke has its own target;
@@ -80,6 +81,9 @@ export interface Level {
   /** swap mode: the scrambled board (seqs is the target) and the fewest-swaps table per ring */
   swapStart?: number[][];
   swapMaps?: Map<string, number>[];
+  /** flood mode: starting colours (flat, index = ring * n + position) and the hub's starting paint */
+  floodStart?: number[];
+  floodHub?: number;
 }
 
 export const PER_PANO = 5;
@@ -88,9 +92,10 @@ const CINI = ['#1f4e9c', '#f4f1e6', '#27a3b8', '#c8452d', '#e8b04a', '#2b6f4e'];
 const EBRU = ['#2a3a8f', '#59b3c9', '#f2d16b', '#e0793b', '#a8325a', '#4c9a6a'];
 /** number modes: index = digit (0 unused); sudoku colours each digit, the sum family tints by ring instead */
 const NUM_PAL = ['#1a1420', '#8f3348', '#2c5a92', '#a07a1d', '#2f7a5f', '#6b4596'];
+const FLOOD_PAL = ['#c8452d', '#e8b04a', '#2f7f86', '#6b3f8c', '#f1e4c3', '#3f7d4e'];
 const MOZAIK = ['#b3382c', '#f0c14b', '#2f7f86', '#efe4c8', '#6b3f8c', '#3f7d4e'];
 
-export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar'];
+export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar', 'Boya Dök'];
 
 export const PANOS: Pano[] = [
   { name: 'Konya', chapter: 0, style: 'kilim', grp: 2, rings: 2, n: 8, colors: 4, links: 0, locks: 0, pal: ['#b8322a', '#e8b04a', '#1f6f78', '#f1e4c3', '#5b3a8a', '#d9702f'] },
@@ -137,6 +142,16 @@ export const PANOS: Pano[] = [
   { name: 'Pencere', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 2, locks: 0, chain: true, mode: 'window', skin: 'num', proto: true, pal: NUM_PAL },
   { name: 'Ses', chapter: 5, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 2, locks: 0, chain: true, mode: 'sound', proto: true, pal: ['#c8452d', '#e8b04a', '#2f8f83', '#6b3f8c', '#3f7d4e', '#2a3a8f'] },
   { name: 'Takas', chapter: 5, style: 'kilim', grp: 2, rings: 4, n: 8, colors: 4, links: 0, locks: 0, mode: 'swap', proto: true, pal: ['#c8452d', '#e8b04a', '#2f7f86', '#f1e4c3', '#5b3a8a', '#d9702f'] },
+  // ---- chapter 7: Flood ("Boya Dök"), no turning at all. Boards grow, colours and patches get finer.
+  { name: 'Damla', chapter: 6, style: 'mosaic', grp: 2, rings: 2, n: 8, colors: 3, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Kova', chapter: 6, style: 'mosaic', grp: 2, rings: 3, n: 8, colors: 3, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Fırça', chapter: 6, style: 'mosaic', grp: 2, rings: 3, n: 8, colors: 4, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Küp', chapter: 6, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 4, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Kök Boya', chapter: 6, style: 'mosaic', grp: 2, rings: 4, n: 12, colors: 4, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Cehri', chapter: 6, style: 'mosaic', grp: 2, rings: 5, n: 12, colors: 5, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Kırmız', chapter: 6, style: 'mosaic', grp: 2, rings: 6, n: 12, colors: 5, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Çivit', chapter: 6, style: 'mosaic', grp: 2, rings: 6, n: 12, colors: 6, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  { name: 'Usta', chapter: 6, style: 'mosaic', grp: 2, rings: 6, n: 16, colors: 6, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -362,6 +377,23 @@ export function buildLevel(idx: number): Level {
   const locked = new Array<boolean>(k).fill(false);
   const groups: Group[] = [];
   const tips: string[] = [];
+  if (P.mode === 'flood') {
+    // several candidate boards; the panel's 1st level takes an easy one, the 5th the hardest
+    const cands: { cells: number[]; hub: number; par: number }[] = [];
+    for (let c = 0; c < 10; c++) {
+      const b = makeFloodBoard(rng, k, n, P.colors, 0.3);
+      const sol = solveFlood(b, b.cells, b.hub);
+      if (sol && sol.length >= 2) cands.push({ cells: b.cells, hub: b.hub, par: sol.length });
+    }
+    cands.sort((a, b) => a.par - b.par);
+    const pick = cands[Math.min(cands.length - 1, Math.round((inP / (PER_PANO - 1)) * (cands.length - 1)))];
+    for (let i = 0; i < k; i++) seqs.push(pick.cells.slice(i * n, (i + 1) * n));
+    return {
+      idx, pano, inP, k, n, pal: P.pal, seqs, sym: seqs.map(() => [0]), locked, groups,
+      tips: inP === 0 && pano > 0 && PANOS[pano - 1].mode !== 'flood' ? ['m_flood'] : [], start: new Array<number>(k).fill(0),
+      par: pick.par, dist: new Uint8Array(1), mode: 'flood', floodStart: pick.cells, floodHub: pick.hub,
+    };
+  }
   if (P.mode === 'swap') {
     // rings do not turn: the board is scrambled by swaps, par = fewest swaps
     for (let i = 0; i < k; i++) seqs.push(makeSeq(rng, n, P.colors, P.style));
