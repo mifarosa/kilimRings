@@ -7,6 +7,7 @@ import { Board, type BoardHandle } from '../components/Board';
 import { SwapBoard, type Cell } from '../components/SwapBoard';
 import { FloodBoard } from '../components/FloodBoard';
 import { floodDone, floodMove, floodRegion, solveFlood } from '../engine/flood';
+import { floodGeo } from '../engine/floodShapes';
 import { RingPaths } from '../components/RingPaths';
 import { Btn, IconBtn } from '../components/ui';
 import { lum, ringRadii, SHAPES } from '../engine/geometry';
@@ -246,7 +247,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
   };
 
   // flood mode: pick a colour; the paint takes it and spreads
-  const floodBoard = { k: L.k, n: L.n, colors: L.pal.length, cells: L.floodStart ?? [], hub: L.floodHub ?? 0 };
+  const floodBoard = L.floodShape ? floodGeo(L.floodShape) : { nb: [], inner: [] };
   const onFloodPick = (c: number) => {
     const G = g.current;
     if (G.done || c === G.fhub) return;

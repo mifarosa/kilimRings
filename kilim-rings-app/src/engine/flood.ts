@@ -1,12 +1,16 @@
 /**
  * Flood mode ("Boya Dök"): the hub holds paint. Picking a colour repaints the hub and every wedge already
  * flooded, then the paint swallows every touching wedge of that colour. Goal: one colour everywhere.
- * Ring 0 is the outer ring, ring k-1 touches the hub. Cells are flat: index = ring * n + position.
+ * The board is any graph of cells around a hub (rings, square grid, hexagons): see floodShapes.ts.
  */
 
-export interface FloodBoard {
-  k: number;
-  n: number;
+/** Which cells touch which, and which cells touch the hub. */
+export interface FloodGraph {
+  nb: number[][];
+  inner: number[];
+}
+
+export interface FloodBoard extends FloodGraph {
   colors: number;
   cells: number[];
   hub: number;
@@ -26,14 +30,12 @@ export function neighbours(k: number, n: number): number[][] {
 }
 
 /** Wedges flooded with the hub's paint: reachable from the hub through wedges of the hub colour. */
-export function floodRegion(b: FloodBoard, cells = b.cells, hub = b.hub): boolean[] {
-  const { k, n } = b;
-  const nb = neighbours(k, n);
-  const inR = new Array<boolean>(k * n).fill(false);
+export function floodRegion(b: FloodGraph, cells: number[], hub: number): boolean[] {
+  const { nb } = b;
+  const inR = new Array<boolean>(cells.length).fill(false);
   const st: number[] = [];
-  for (let j = 0; j < n; j++) {
-    const i = (k - 1) * n + j;
-    if (cells[i] === hub) {
+  for (const i of b.inner) {
+    if (cells[i] === hub && !inR[i]) {
       inR[i] = true;
       st.push(i);
     }
@@ -49,7 +51,7 @@ export function floodRegion(b: FloodBoard, cells = b.cells, hub = b.hub): boolea
 }
 
 /** Pick a colour: the flooded wedges take it, and the paint spreads. Returns the new cells. */
-export function floodMove(b: FloodBoard, cells: number[], hub: number, c: number): number[] {
+export function floodMove(b: FloodGraph, cells: number[], hub: number, c: number): number[] {
   const inR = floodRegion(b, cells, hub);
   return cells.map((v, i) => (inR[i] ? c : v));
 }
@@ -69,12 +71,12 @@ interface Graph {
   inner: number[];
 }
 
-function contract(b: FloodBoard, cells: number[]): { g: Graph; compOf: number[] } {
-  const { k, n } = b;
-  const nb = neighbours(k, n);
-  const compOf = new Array<number>(k * n).fill(-1);
+function contract(b: FloodGraph, cells: number[]): { g: Graph; compOf: number[] } {
+  const { nb } = b;
+  const N = cells.length;
+  const compOf = new Array<number>(N).fill(-1);
   const col: number[] = [];
-  for (let i = 0; i < k * n; i++) {
+  for (let i = 0; i < N; i++) {
     if (compOf[i] >= 0) continue;
     const id = col.length;
     col.push(cells[i]);
@@ -89,14 +91,14 @@ function contract(b: FloodBoard, cells: number[]): { g: Graph; compOf: number[] 
     }
   }
   const adjS = col.map(() => new Set<number>());
-  for (let i = 0; i < k * n; i++) for (const m of nb[i]) if (compOf[m] !== compOf[i]) adjS[compOf[i]].add(compOf[m]);
+  for (let i = 0; i < N; i++) for (const m of nb[i]) if (compOf[m] !== compOf[i]) adjS[compOf[i]].add(compOf[m]);
   const inner = new Set<number>();
-  for (let j = 0; j < n; j++) inner.add(compOf[(k - 1) * n + j]);
+  for (const i of b.inner) inner.add(compOf[i]);
   return { g: { col, adj: adjS.map((s) => [...s]), inner: [...inner] }, compOf };
 }
 
 /** Fewest colour picks to finish, and the picks themselves. `limit` caps the search (null if not found). */
-export function solveFlood(b: FloodBoard, cells: number[], hub: number, limit = 40): number[] | null {
+export function solveFlood(b: FloodGraph, cells: number[], hub: number, limit = 40): number[] | null {
   const { g } = contract(b, cells);
   const V = g.col.length;
   const start = new Array<boolean>(V).fill(false);
@@ -192,16 +194,12 @@ export function solveFlood(b: FloodBoard, cells: number[], hub: number, limit = 
   return null;
 }
 
-/** A random board with patches of colour (each wedge copies a neighbour with probability `clump`). */
-export function makeFloodBoard(rng: () => number, k: number, n: number, colors: number, clump: number): FloodBoard {
-  const cells = new Array<number>(k * n).fill(-1);
-  for (let r = 0; r < k; r++) {
-    for (let j = 0; j < n; j++) {
-      const near: number[] = [];
-      if (j > 0) near.push(cells[r * n + j - 1]);
-      if (r > 0) near.push(cells[(r - 1) * n + j]);
-      cells[r * n + j] = near.length && rng() < clump ? near[Math.floor(rng() * near.length)] : Math.floor(rng() * colors);
-    }
+/** A random board with patches of colour (each cell copies an earlier neighbour with probability `clump`). */
+export function makeFloodBoard(rng: () => number, g: FloodGraph, colors: number, clump: number): FloodBoard {
+  const cells = new Array<number>(g.nb.length).fill(-1);
+  for (let i = 0; i < cells.length; i++) {
+    const near = g.nb[i].filter((m) => m < i).map((m) => cells[m]);
+    cells[i] = near.length && rng() < clump ? near[Math.floor(rng() * near.length)] : Math.floor(rng() * colors);
   }
-  return { k, n, colors, cells, hub: Math.floor(rng() * colors) };
+  return { nb: g.nb, inner: g.inner, colors, cells, hub: Math.floor(rng() * colors) };
 }

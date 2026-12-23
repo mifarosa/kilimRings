@@ -5,6 +5,7 @@
 
 import { scrambleSwap, swapCost, swapDistMap } from './swap';
 import { makeFloodBoard, solveFlood } from './flood';
+import { floodGeo, type FloodShape } from './floodShapes';
 
 export type Style = 'kilim' | 'cini' | 'ramp' | 'mosaic';
 /** Extra rule of a panel: 'once' = each ring may be turned one time; 'lockon' = a ring that settles locks. */
@@ -46,6 +47,8 @@ export interface Pano {
   mode?: Mode;
   /** prototype panel: always open, does not move the story progress */
   proto?: boolean;
+  /** flood mode board shape (default rings); `rings` is the size: square side 2*rings+1, hexagon radius = rings */
+  shape?: 'square' | 'hex';
   pal: string[];
 }
 
@@ -84,6 +87,7 @@ export interface Level {
   /** flood mode: starting colours (flat, index = ring * n + position) and the hub's starting paint */
   floodStart?: number[];
   floodHub?: number;
+  floodShape?: FloodShape;
 }
 
 export const PER_PANO = 5;
@@ -95,7 +99,7 @@ const NUM_PAL = ['#1a1420', '#8f3348', '#2c5a92', '#a07a1d', '#2f7a5f', '#6b4596
 const FLOOD_PAL = ['#c8452d', '#e8b04a', '#2f7f86', '#6b3f8c', '#f1e4c3', '#3f7d4e'];
 const MOZAIK = ['#b3382c', '#f0c14b', '#2f7f86', '#efe4c8', '#6b3f8c', '#3f7d4e'];
 
-export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar', 'Boya Dök'];
+export const CHAPTERS = ['Kilim', 'Çini', 'Ebru', 'Mozaik', 'Atölye', 'Modlar', 'Boya Dök', 'Boya Dök: Kare', 'Boya Dök: Altıgen'];
 
 export const PANOS: Pano[] = [
   { name: 'Konya', chapter: 0, style: 'kilim', grp: 2, rings: 2, n: 8, colors: 4, links: 0, locks: 0, pal: ['#b8322a', '#e8b04a', '#1f6f78', '#f1e4c3', '#5b3a8a', '#d9702f'] },
@@ -152,6 +156,19 @@ export const PANOS: Pano[] = [
   { name: 'Kırmız', chapter: 6, style: 'mosaic', grp: 2, rings: 6, n: 12, colors: 5, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
   { name: 'Çivit', chapter: 6, style: 'mosaic', grp: 2, rings: 6, n: 12, colors: 6, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
   { name: 'Usta', chapter: 6, style: 'mosaic', grp: 2, rings: 6, n: 16, colors: 6, links: 0, locks: 0, mode: 'flood', proto: true, pal: FLOOD_PAL },
+  // ---- chapters 8-9: the same game on a square grid and on hexagons (size: square side 2*rings+1, hex radius rings)
+  { name: 'Pazar', chapter: 7, style: 'mosaic', grp: 2, rings: 2, n: 8, colors: 3, links: 0, locks: 0, mode: 'flood', shape: 'square', proto: true, pal: FLOOD_PAL },
+  { name: 'Çarşı', chapter: 7, style: 'mosaic', grp: 2, rings: 2, n: 8, colors: 4, links: 0, locks: 0, mode: 'flood', shape: 'square', proto: true, pal: FLOOD_PAL },
+  { name: 'Avlu', chapter: 7, style: 'mosaic', grp: 2, rings: 3, n: 8, colors: 4, links: 0, locks: 0, mode: 'flood', shape: 'square', proto: true, pal: FLOOD_PAL },
+  { name: 'Hamam', chapter: 7, style: 'mosaic', grp: 2, rings: 3, n: 8, colors: 5, links: 0, locks: 0, mode: 'flood', shape: 'square', proto: true, pal: FLOOD_PAL },
+  { name: 'Kervansaray', chapter: 7, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 0, locks: 0, mode: 'flood', shape: 'square', proto: true, pal: FLOOD_PAL },
+  { name: 'Saray', chapter: 7, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 0, locks: 0, mode: 'flood', shape: 'square', proto: true, pal: FLOOD_PAL },
+  { name: 'Petek', chapter: 8, style: 'mosaic', grp: 2, rings: 2, n: 8, colors: 3, links: 0, locks: 0, mode: 'flood', shape: 'hex', proto: true, pal: FLOOD_PAL },
+  { name: 'Arı', chapter: 8, style: 'mosaic', grp: 2, rings: 2, n: 8, colors: 4, links: 0, locks: 0, mode: 'flood', shape: 'hex', proto: true, pal: FLOOD_PAL },
+  { name: 'Kovan', chapter: 8, style: 'mosaic', grp: 2, rings: 3, n: 8, colors: 4, links: 0, locks: 0, mode: 'flood', shape: 'hex', proto: true, pal: FLOOD_PAL },
+  { name: 'Bal', chapter: 8, style: 'mosaic', grp: 2, rings: 3, n: 8, colors: 5, links: 0, locks: 0, mode: 'flood', shape: 'hex', proto: true, pal: FLOOD_PAL },
+  { name: 'Polen', chapter: 8, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 5, links: 0, locks: 0, mode: 'flood', shape: 'hex', proto: true, pal: FLOOD_PAL },
+  { name: 'Kraliçe', chapter: 8, style: 'mosaic', grp: 2, rings: 4, n: 8, colors: 6, links: 0, locks: 0, mode: 'flood', shape: 'hex', proto: true, pal: FLOOD_PAL },
 ];
 export const LEVEL_COUNT = PANOS.length * PER_PANO;
 
@@ -380,18 +397,20 @@ export function buildLevel(idx: number): Level {
   if (P.mode === 'flood') {
     // several candidate boards; the panel's 1st level takes an easy one, the 5th the hardest
     const cands: { cells: number[]; hub: number; par: number }[] = [];
+    const shape: FloodShape = P.shape === 'square' ? { kind: 'square', size: 2 * k + 1 } : P.shape === 'hex' ? { kind: 'hex', size: k } : { kind: 'ring', k, n };
+    const geo = floodGeo(shape);
     for (let c = 0; c < 10; c++) {
-      const b = makeFloodBoard(rng, k, n, P.colors, 0.3);
+      const b = makeFloodBoard(rng, geo, P.colors, 0.3);
       const sol = solveFlood(b, b.cells, b.hub);
       if (sol && sol.length >= 2) cands.push({ cells: b.cells, hub: b.hub, par: sol.length });
     }
     cands.sort((a, b) => a.par - b.par);
     const pick = cands[Math.min(cands.length - 1, Math.round((inP / (PER_PANO - 1)) * (cands.length - 1)))];
-    for (let i = 0; i < k; i++) seqs.push(pick.cells.slice(i * n, (i + 1) * n));
+    if (shape.kind === 'ring') for (let i = 0; i < k; i++) seqs.push(pick.cells.slice(i * n, (i + 1) * n));
     return {
       idx, pano, inP, k, n, pal: P.pal, seqs, sym: seqs.map(() => [0]), locked, groups,
       tips: inP === 0 && pano > 0 && PANOS[pano - 1].mode !== 'flood' ? ['m_flood'] : [], start: new Array<number>(k).fill(0),
-      par: pick.par, dist: new Uint8Array(1), mode: 'flood', floodStart: pick.cells, floodHub: pick.hub,
+      par: pick.par, dist: new Uint8Array(1), mode: 'flood', floodStart: pick.cells, floodHub: pick.hub, floodShape: shape,
     };
   }
   if (P.mode === 'swap') {
