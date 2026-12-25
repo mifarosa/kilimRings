@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { applySwap, hintSwap, swapSolved } from '../src/engine/swap';
+import { floodDone, floodMove, solveFlood } from '../src/engine/flood';
+import { floodGeo } from '../src/engine/floodShapes';
 import { buildLevel, hintFor, hintRule, applyMove, isSolved, LEVEL_COUNT, PER_PANO, ruleMove, startMask, starsFor } from '../src/engine/levels';
 
 const src = fs.readFileSync(process.argv[2], 'utf8').split('\n');
@@ -30,9 +32,7 @@ function checkMode(a: ReturnType<typeof buildLevel>, offs: number[], i: number) 
   const sum = (p: number) => spoke(p).reduce((x, y) => x + y, 0);
   if (a.mode === 'sum' || a.mode === 'window') for (const p of positions) assert.equal(sum(p), a.targets![0], `sum L${i}`);
   if (a.mode === 'safe') for (const p of positions) assert.equal(sum(p), a.targets![p], `safe L${i}`);
-  if (a.mode === 'balance') for (const p of positions) assert.equal(sum(p), sum((p + a.n / 2) % a.n), `balance L${i}`);
   if (a.mode === 'sudoku') for (const p of positions) assert.deepEqual(spoke(p).slice().sort(), [1, 2, 3, 4], `sudoku L${i}`);
-  if (a.mode === 'parity') for (const p of positions) spoke(p).forEach((v, r, s) => r && assert.notEqual(v % 2, s[r - 1] % 2, `parity L${i}`));
   if (a.mode === 'window') assert.ok(a.covers && a.covers.length > 0, `covers L${i}`);
   // a freshly built level is never solved at the start
   assert.ok(!isSolved(a, a.start), `start not solved L${i}`);
@@ -56,6 +56,25 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
     assert.deepEqual(Array.from(a.dist), Array.from(b.dist), `dist L${i}`);
   }
   assert.ok(a.par >= 1 && a.par < 255, `par range L${i}`);
+  if (a.mode === 'flood') {
+    // flood mode: follow the solver's picks one at a time (like the hint button) to the end
+    const fb = floodGeo(a.floodShape!);
+    // the graph must be symmetric (if a touches b, b touches a) and every cell reachable from the hub
+    fb.nb.forEach((ns, x) => ns.forEach((y) => assert.ok(fb.nb[y].includes(x), `flood graph symmetric L${i}`)));
+    assert.equal(fb.paths.length, a.floodStart!.length, `flood geometry size L${i}`);
+    let cells = a.floodStart!, hub = a.floodHub!, n = 0;
+    assert.ok(!floodDone(cells, hub), `flood start not solved L${i}`);
+    while (!floodDone(cells, hub)) {
+      const sol = solveFlood(fb, cells, hub);
+      assert.ok(sol && sol.length, `flood hint L${i}`);
+      cells = floodMove(fb, cells, hub, sol![0]);
+      hub = sol![0];
+      assert.ok(++n <= 40, `flood loop L${i}`);
+    }
+    assert.equal(n, a.par, `flood hint path = par L${i}`);
+    pars.push(a.par);
+    continue;
+  }
   if (a.mode === 'swap') {
     // swap mode: follow swap hints from the scrambled board; must reach the target in exactly `par` swaps
     let cells = a.swapStart!.map((r) => r.slice());

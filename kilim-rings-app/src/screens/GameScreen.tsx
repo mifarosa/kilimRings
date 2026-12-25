@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Svg from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../AppContext';
 import { Board, type BoardHandle } from '../components/Board';
 import { SwapBoard, type Cell } from '../components/SwapBoard';
+import { FloodBoard } from '../components/FloodBoard';
+import { floodDone, floodMove, floodRegion, solveFlood } from '../engine/flood';
+import { floodGeo } from '../engine/floodShapes';
 import { RingPaths } from '../components/RingPaths';
 import { Btn, IconBtn } from '../components/ui';
-import { ringRadii } from '../engine/geometry';
+import { lum, ringRadii, SHAPES } from '../engine/geometry';
 import { applyMove, buildLevel, colorAt, hintFor, hintRule, isSolved, LEVEL_COUNT, PANOS, ringStates, ruleMove, solveRule, starsFor, startMask, type Level } from '../engine/levels';
 import { applySwap, hintSwap, swapSolved } from '../engine/swap';
 import { haptic, playMelody, playNote, playSfx } from '../feedback';
@@ -17,10 +20,13 @@ interface Game {
   offs: number[];
   /** swap mode: current wedges per ring */
   cells: number[][];
+  /** flood mode: current colours (flat) and the hub's paint */
+  fcells: number[];
+  fhub: number;
   moves: number;
   /** rule state (once: turned rings, lockon: settled rings) */
   mask: number;
-  undo: { offs: number[]; cells: number[][]; moves: number; mask: number }[];
+  undo: { offs: number[]; cells: number[][]; fcells: number[]; fhub: number; moves: number; mask: number }[];
   done: boolean;
   busy: boolean;
 }
@@ -56,11 +62,15 @@ type PlayProps = {
 
 function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProps) {
   const swapStart = () => (L.swapStart ?? []).map((row) => row.slice());
-  const g = useRef<Game>({ offs: L.start.slice(), cells: swapStart(), moves: 0, mask: startMask(L, L.start), undo: [], done: false, busy: false });
+  const g = useRef<Game>({ offs: L.start.slice(), cells: swapStart(), fcells: L.floodStart ?? [], fhub: L.floodHub ?? 0, moves: 0, mask: startMask(L, L.start), undo: [], done: false, busy: false });
   const handle = useRef<BoardHandle | null>(null);
   const [offs, setOffs] = useState(L.start.slice());
   const [cells, setCells] = useState(swapStart());
   const [sel, setSel] = useState<Cell | null>(null);
+  const [fcells, setFcells] = useState(L.floodStart ?? []);
+  const [fhub, setFhub] = useState(L.floodHub ?? 0);
+  const [fresh, setFresh] = useState<number[]>([]);
+  const [hintColor, setHintColor] = useState(-1);
   const [hintCells, setHintCells] = useState<Cell[]>([]);
   const [moves, setMoves] = useState(0);
   const [mask, setMask] = useState(startMask(L, L.start));
@@ -108,6 +118,8 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
   const sync = () => {
     setOffs(g.current.offs.slice());
     setCells(g.current.cells.map((row) => row.slice()));
+    setFcells(g.current.fcells);
+    setFhub(g.current.fhub);
     setMoves(g.current.moves);
     setMask(g.current.mask);
     setCanUndo(g.current.undo.length > 0);
@@ -115,7 +127,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const checkWin = () => {
     const G = g.current;
-    if (G.done || !(L.mode === 'swap' ? swapSolved(L.seqs, G.cells) : isSolved(L, G.offs))) return;
+    if (G.done || !(L.mode === 'swap' ? swapSolved(L.seqs, G.cells) : L.mode === 'flood' ? floodDone(G.fcells, G.fhub) : isSolved(L, G.offs))) return;
     G.done = true;
     setDone(true);
     if (L.mode === 'sound' && L.melody) melodyStop.current = playMelody(L.melody, opt.sound);
@@ -152,7 +164,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       else G.busy = false; // swap mode has no turning rings to animate
         return;
       }
-      G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
+      G.undo.push({ offs: G.offs.slice(), cells: G.cells, fcells: G.fcells, fhub: G.fhub, moves: G.moves, mask: G.mask });
       G.offs = r.offs;
       G.mask = r.mask;
       G.moves++;
@@ -173,7 +185,7 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     }
     // a drag that ends where it started (no turn, or whole turns) is not a move
     if (((steps % L.n) + L.n) % L.n !== 0) {
-      G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
+      G.undo.push({ offs: G.offs.slice(), cells: G.cells, fcells: G.fcells, fhub: G.fhub, moves: G.moves, mask: G.mask });
       G.offs = applyMove(L, G.offs, ring, steps);
       G.moves++;
       handle.current?.snapTo(G.offs);
@@ -185,10 +197,34 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     checkWin();
   };
 
-  // swap mode: first tap selects, a second tap on the same ring swaps, a tap elsewhere re-selects
-  const onSwapTap = (c: Cell) => {
+  // swap mode: trade two wedges of one ring; wedges that land on their target colour flash
+  const [fixed, setFixed] = useState<Cell[]>([]);
+  const doSwap = (ring: number, a: number, b: number) => {
     const G = g.current;
-    if (G.done) return;
+    if (G.cells[ring][a] === G.cells[ring][b]) {
+      // same colour: swapping changes nothing, so it is not a move
+      haptic.tick(opt.haptic);
+      return;
+    }
+    setHintCells([]);
+    G.undo.push({ offs: G.offs.slice(), cells: G.cells, fcells: G.fcells, fhub: G.fhub, moves: G.moves, mask: G.mask });
+    G.cells = applySwap(G.cells, ring, a, b);
+    G.moves++;
+    const now = ([a, b] as number[]).filter((j) => G.cells[ring][j] === L.seqs[ring][j]).map((j) => [ring, j] as Cell);
+    setFixed(now);
+    if (now.length) {
+      playSfx('snap', opt.sound);
+      haptic.snap(opt.haptic);
+    } else {
+      playSfx('tick', opt.sound);
+      haptic.tick(opt.haptic);
+    }
+    sync();
+    checkWin();
+  };
+  // tap a wedge, then another wedge of the same ring; a tap on another ring picks that wedge instead
+  const onSwapTap = (c: Cell) => {
+    if (g.current.done) return;
     if (!sel || sel[0] !== c[0]) {
       setSel(c);
       playSfx('tick', opt.sound);
@@ -196,18 +232,42 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       return;
     }
     setSel(null);
-    if (sel[1] === c[1]) return; // tapped the same wedge again: deselect
-    if (G.cells[c[0]][c[1]] === G.cells[sel[0]][sel[1]]) {
-      // same colour: swapping changes nothing, so it is not a move
-      haptic.tick(opt.haptic);
+    if (sel[1] !== c[1]) doSwap(c[0], sel[1], c[1]);
+  };
+  const onSwapDrop = (from: Cell, to: Cell) => {
+    setSel(null);
+    if (g.current.done) return;
+    if (from[0] !== to[0]) {
+      playSfx('bad', opt.sound);
+      haptic.warn(opt.haptic);
+      toast(t('swapRing'), 1600);
       return;
     }
-    setHintCells([]);
-    G.undo.push({ offs: G.offs.slice(), cells: G.cells, moves: G.moves, mask: G.mask });
-    G.cells = applySwap(G.cells, c[0], sel[1], c[1]);
+    doSwap(from[0], from[1], to[1]);
+  };
+
+  // flood mode: pick a colour; the paint takes it and spreads
+  const floodBoard = L.floodShape ? floodGeo(L.floodShape) : { nb: [], inner: [] };
+  const onFloodPick = (c: number) => {
+    const G = g.current;
+    if (G.done || c === G.fhub) return;
+    const before = floodRegion(floodBoard, G.fcells, G.fhub);
+    const next = floodMove(floodBoard, G.fcells, G.fhub, c);
+    G.undo.push({ offs: G.offs.slice(), cells: G.cells, fcells: G.fcells, fhub: G.fhub, moves: G.moves, mask: G.mask });
+    G.fcells = next;
+    G.fhub = c;
     G.moves++;
-    playSfx('snap', opt.sound);
-    haptic.snap(opt.haptic);
+    const after = floodRegion(floodBoard, next, c);
+    const got = after.map((on, i) => (on && !before[i] ? i : -1)).filter((i) => i >= 0);
+    setFresh(got);
+    setHintColor(-1);
+    if (got.length) {
+      playSfx('snap', opt.sound);
+      haptic.snap(opt.haptic);
+    } else {
+      playSfx('tick', opt.sound);
+      haptic.tick(opt.haptic);
+    }
     sync();
     checkWin();
   };
@@ -232,6 +292,13 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
 
   const doHint = () =>
     run(() => {
+      if (L.mode === 'flood') {
+        const sol = solveFlood(floodBoard, g.current.fcells, g.current.fhub);
+        if (!sol || !sol.length) return;
+        setHintColor(sol[0]);
+        toast(t('h_pick'), 2400);
+        return;
+      }
       if (L.mode === 'swap') {
         const hs = hintSwap(L.swapMaps!, g.current.cells);
         if (!hs) return;
@@ -261,6 +328,10 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
       setSel(null);
       G.offs = u.offs.slice();
       G.cells = u.cells;
+      G.fcells = u.fcells;
+      G.fhub = u.fhub;
+      setFresh([]);
+      setHintColor(-1);
       G.moves = u.moves;
       G.mask = u.mask;
       setStuck(false);
@@ -280,7 +351,12 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
     setDone(false);
     G.offs = L.start.slice();
     G.cells = swapStart();
+    G.fcells = L.floodStart ?? [];
+    G.fhub = L.floodHub ?? 0;
+    setFresh([]);
+    setHintColor(-1);
     setSel(null);
+    setFixed([]);
     setHintCells([]);
     G.moves = 0;
     G.mask = startMask(L, L.start);
@@ -366,12 +442,28 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
             cells={cells}
             sel={sel}
             hint={hintCells}
+            fixed={fixed}
+            ghost={L.inP < 3}
             celebrate={done}
             disabled={done}
             onTap={onSwapTap}
+            onDrop={onSwapDrop}
           />
         )}
-        {boardSize > 0 && L.mode !== 'swap' && (
+        {boardSize > 0 && L.mode === 'flood' && (
+          <FloodBoard
+            level={L}
+            size={boardSize}
+            big={opt.contrast}
+            cells={fcells}
+            hub={fhub}
+            fresh={fresh}
+            celebrate={done}
+            disabled={done}
+            onPick={onFloodPick}
+          />
+        )}
+        {boardSize > 0 && L.mode !== 'swap' && L.mode !== 'flood' && (
           <Board
             level={L}
             size={boardSize}
@@ -393,6 +485,29 @@ function Play({ L, onBack, onGoto, onMap, t, S, save, update, insets }: PlayProp
         )}
       </View>
 
+      {L.mode === 'flood' && (
+        <View style={styles.palette} testID="flood-palette">
+          {Array.from(new Set(L.floodStart)).sort().map((c) => (
+            <Pressable
+              key={c}
+              testID={`pick-${c}`}
+              accessibilityRole="button"
+              accessibilityLabel={`colour ${c + 1}`}
+              disabled={done || c === fhub}
+              onPress={() => run(() => onFloodPick(c))}
+              style={[
+                styles.swatch,
+                { backgroundColor: L.pal[c], opacity: c === fhub ? 0.35 : 1 },
+                c === hintColor && { borderColor: '#ffffff', borderWidth: 5 },
+              ]}
+            >
+              <Svg width={26} height={26} viewBox="-15 -15 30 30">
+                <Path d={SHAPES[c % SHAPES.length](11)} fill={lum(L.pal[c]) > 0.55 ? '#2a1f3d' : '#fff6df'} />
+              </Svg>
+            </Pressable>
+          ))}
+        </View>
+      )}
       <View style={styles.status}>
         <Text style={styles.statusTxt} testID="moves">{t('moves')}: {moves}</Text>
         {L.rule === 'once' && (
@@ -456,6 +571,8 @@ const styles = StyleSheet.create({
   modeBtn: { alignItems: 'center', gap: 2, width: 72 },
   modeGlyph: { fontSize: 36, lineHeight: 44 },
   gRule: { color: C.gold, fontSize: 13, fontWeight: '700' },
+  palette: { flexDirection: 'row', justifyContent: 'center', gap: 12, paddingTop: 8 },
+  swatch: { width: 50, height: 50, borderRadius: 25, borderWidth: 3, borderColor: '#140f19', alignItems: 'center', justifyContent: 'center' },
   stuck: { color: '#ff9d8f', textAlign: 'center', fontWeight: '700', paddingBottom: 8 },
   targetLbl: { fontSize: 10, color: C.muted, textTransform: 'uppercase', letterSpacing: 1 },
   boardWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 0 },
